@@ -45,8 +45,9 @@ impl ImageProcessor {
     /// Downscales an RGBA_8888 frame (with optional row padding `src_stride`) using SIMD
     /// and writes tightly packed RGB24 pixels into `out_rgb`.
     ///
-    /// Fast path: when Android `PixelCopy` already hardware-scaled the bitmap to `(dst_w, dst_h)`,
-    /// CPU downscaling is skipped completely and pixels go straight into SIMD RGBA->RGB24 packing.
+    /// Fast path: when Android `PixelCopy` or iOS `CGContext` already scaled the buffer to
+    /// `(dst_w, dst_h)`, CPU downscaling is skipped completely and pixels go straight into
+    /// SIMD RGBA->RGB24 packing.
     pub fn downscale_rgba_to_rgb(
         &mut self,
         src_rgba: &[u8],
@@ -57,7 +58,38 @@ impl ImageProcessor {
         dst_h: u32,
         out_rgb: &mut Vec<u8>,
     ) -> Result<(), RetraceError> {
-        let min_row_bytes = (src_w as usize) * 4;
+        self.downscale_4ch_to_rgb(src_rgba, src_w, src_h, src_stride, dst_w, dst_h, false, out_rgb)
+    }
+
+    /// Downscales a BGRA_8888 frame (common on iOS `CVPixelBuffer` / `CGContext` 32Little)
+    /// using SIMD and writes tightly packed RGB24 pixels into `out_rgb`.
+    pub fn downscale_bgra_to_rgb(
+        &mut self,
+        src_bgra: &[u8],
+        src_w: u32,
+        src_h: u32,
+        src_stride: u32,
+        dst_w: u32,
+        dst_h: u32,
+        out_rgb: &mut Vec<u8>,
+    ) -> Result<(), RetraceError> {
+        self.downscale_4ch_to_rgb(src_bgra, src_w, src_h, src_stride, dst_w, dst_h, true, out_rgb)
+    }
+
+    fn downscale_4ch_to_rgb(
+        &mut self,
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        src_stride: u32,
+        dst_w: u32,
+        dst_h: u32,
+        is_bgra: bool,
+        out_rgb: &mut Vec<u8>,
+    ) -> Result<(), RetraceError> {
+        let min_row_bytes = (src_w as usize)
+            .checked_mul(4)
+            .ok_or_else(|| RetraceError::InvalidFrame("row width overflow".into()))?;
         let stride = if src_stride == 0 {
             min_row_bytes
         } else {
@@ -71,28 +103,34 @@ impl ImageProcessor {
         let required_bytes = stride
             .checked_mul(src_h as usize)
             .ok_or_else(|| RetraceError::InvalidFrame("frame size overflow".into()))?;
-        if src_rgba.len() < required_bytes {
+        if src.len() < required_bytes {
             return Err(RetraceError::InvalidFrame(format!(
                 "buffer too small: got {}, need {required_bytes}",
-                src_rgba.len()
+                src.len()
             )));
         }
 
         let pixel_count = (dst_w as usize) * (dst_h as usize);
         out_rgb.resize(pixel_count * 3, 0);
 
-        // Ultra-fast path: already at target size (e.g. GPU-downscaled by Android PixelCopy).
-        // Pack row-by-row directly from src_rgba without even stripping stride into scratch!
+        let pack_fn = if is_bgra {
+            pack_bgra_to_rgb
+        } else {
+            pack_rgba_to_rgb
+        };
+
+        // Ultra-fast path: already at target size (e.g. GPU-downscaled by Android PixelCopy or iOS CGContext).
+        // Pack row-by-row directly from src without even stripping stride into scratch!
         if src_w == dst_w && src_h == dst_h {
             if stride == min_row_bytes {
-                pack_rgba_to_rgb(&src_rgba[..min_row_bytes * src_h as usize], out_rgb);
+                pack_fn(&src[..min_row_bytes * src_h as usize], out_rgb);
             } else {
                 let dst_row_bytes = (dst_w as usize) * 3;
                 for row in 0..src_h as usize {
                     let s_off = row * stride;
                     let d_off = row * dst_row_bytes;
-                    pack_rgba_to_rgb(
-                        &src_rgba[s_off..s_off + min_row_bytes],
+                    pack_fn(
+                        &src[s_off..s_off + min_row_bytes],
                         &mut out_rgb[d_off..d_off + dst_row_bytes],
                     );
                 }
@@ -102,7 +140,7 @@ impl ImageProcessor {
 
         // CPU downscale path (used for full-res ByteBuffer / CLI benchmarks)
         let src_slice: &[u8] = if stride == min_row_bytes {
-            &src_rgba[..min_row_bytes * src_h as usize]
+            &src[..min_row_bytes * src_h as usize]
         } else {
             let tight_len = min_row_bytes * src_h as usize;
             self.stride_scratch.resize(tight_len, 0);
@@ -110,7 +148,7 @@ impl ImageProcessor {
                 let s_off = row * stride;
                 let d_off = row * min_row_bytes;
                 self.stride_scratch[d_off..d_off + min_row_bytes]
-                    .copy_from_slice(&src_rgba[s_off..s_off + min_row_bytes]);
+                    .copy_from_slice(&src[s_off..s_off + min_row_bytes]);
             }
             &self.stride_scratch[..tight_len]
         };
@@ -127,8 +165,67 @@ impl ImageProcessor {
             .resize(&src_img, &mut dst_img, Some(&opts))
             .map_err(|e| RetraceError::ImageError(e.to_string()))?;
 
-        pack_rgba_to_rgb(&self.rgba_scratch[..dst_rgba_len], out_rgb);
+        pack_fn(&self.rgba_scratch[..dst_rgba_len], out_rgb);
         Ok(())
+    }
+}
+
+/// Hardware-accelerated BGRA_8888 -> RGB24 packing (native iOS CoreGraphics / CVPixelBuffer layout).
+/// Uses ARM64 NEON `vld4q_u8` + `vst3q_u8` (swapping B/R lanes in registers) on Apple Silicon / ARM64.
+#[inline]
+pub fn pack_bgra_to_rgb(src_bgra: &[u8], dst_rgb: &mut [u8]) {
+    let pixels = (src_bgra.len() / 4).min(dst_rgb.len() / 3);
+    #[allow(unused_assignments)]
+    let mut done = 0usize;
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use std::arch::aarch64::{uint8x16x3_t, vld4q_u8, vst3q_u8};
+        let chunks = pixels / 16;
+        let mut s_ptr = src_bgra.as_ptr();
+        let mut d_ptr = dst_rgb.as_mut_ptr();
+        for _ in 0..chunks {
+            let bgra = vld4q_u8(s_ptr);
+            let rgb = uint8x16x3_t(bgra.2, bgra.1, bgra.0);
+            vst3q_u8(d_ptr, rgb);
+            s_ptr = s_ptr.add(64);
+            d_ptr = d_ptr.add(48);
+        }
+        done = chunks * 16;
+    }
+
+    let unrolled_end = done + ((pixels - done) & !3);
+    let mut s = done * 4;
+    let mut d = done * 3;
+    while done < unrolled_end {
+        dst_rgb[d] = src_bgra[s + 2];
+        dst_rgb[d + 1] = src_bgra[s + 1];
+        dst_rgb[d + 2] = src_bgra[s];
+
+        dst_rgb[d + 3] = src_bgra[s + 6];
+        dst_rgb[d + 4] = src_bgra[s + 5];
+        dst_rgb[d + 5] = src_bgra[s + 4];
+
+        dst_rgb[d + 6] = src_bgra[s + 10];
+        dst_rgb[d + 7] = src_bgra[s + 9];
+        dst_rgb[d + 8] = src_bgra[s + 8];
+
+        dst_rgb[d + 9] = src_bgra[s + 14];
+        dst_rgb[d + 10] = src_bgra[s + 13];
+        dst_rgb[d + 11] = src_bgra[s + 12];
+
+        s += 16;
+        d += 12;
+        done += 4;
+    }
+
+    while done < pixels {
+        dst_rgb[d] = src_bgra[s + 2];
+        dst_rgb[d + 1] = src_bgra[s + 1];
+        dst_rgb[d + 2] = src_bgra[s];
+        s += 4;
+        d += 3;
+        done += 1;
     }
 }
 
@@ -138,6 +235,7 @@ impl ImageProcessor {
 #[inline]
 pub fn pack_rgba_to_rgb(src_rgba: &[u8], dst_rgb: &mut [u8]) {
     let pixels = (src_rgba.len() / 4).min(dst_rgb.len() / 3);
+    #[allow(unused_assignments)]
     let mut done = 0usize;
 
     #[cfg(target_arch = "aarch64")]

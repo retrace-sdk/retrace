@@ -1,5 +1,7 @@
 pub mod config;
 pub mod image_ops;
+#[cfg(feature = "mp4")]
+pub mod mp4_mux;
 pub mod storage;
 pub mod tile_diff;
 pub mod webp_mux;
@@ -11,11 +13,13 @@ use std::time::Instant;
 use thiserror::Error;
 
 pub use config::{
-    ExportOptions, ExportStats, IngestResult, MaskRect, MaskStyle, RecordKind, RecorderConfig,
-    StorageInspection, TouchKind, TouchPoint,
+    ExportFormat, ExportOptions, ExportStats, IngestResult, MaskRect, MaskStyle, RecordKind,
+    RecorderConfig, StorageInspection, TouchKind, TouchPoint,
 };
 
 use image_ops::{apply_masks_rgb, draw_touch_indicator_with_backup, ImageProcessor};
+#[cfg(feature = "mp4")]
+use mp4_mux::Mp4Muxer;
 use storage::{recover_directory, RingStorage, StoredRecord};
 use tile_diff::{decode_frame_into_canvas, DirtyRect, TileEncoder};
 use webp_mux::AnimatedWebpMuxer;
@@ -34,7 +38,7 @@ pub enum RetraceError {
     RecordTooLarge { needed: usize, capacity: usize },
     #[error("Replay buffer contains no decodable frames")]
     EmptyReplay,
-    #[error("WebP encode error: {0}")]
+    #[error("Encode error: {0}")]
     EncodeError(String),
 }
 
@@ -69,9 +73,9 @@ impl RetraceRecorder {
         })
     }
 
-    /// Ingests an RGBA_8888 frame (typically zero-copy via `AndroidBitmap_lockPixels`).
+    /// Ingests an RGBA_8888 frame (typically zero-copy via `AndroidBitmap_lockPixels` or iOS `CGContext`).
     ///
-    /// Pipeline: (Optional SIMD downscale if not pre-scaled by PixelCopy GPU) →
+    /// Pipeline: (Optional SIMD downscale if not pre-scaled by GPU) →
     /// ARM NEON RGBA→RGB24 → in-place PII redaction → vectorized early-exit + 16x16 dirty-tile diff →
     /// zero-alloc LZ4 → mmap append.
     pub fn push_frame_rgba(
@@ -83,6 +87,33 @@ impl RetraceRecorder {
         timestamp_ms: u64,
         masks: &[MaskRect],
     ) -> Result<IngestResult, RetraceError> {
+        self.push_frame_4ch(rgba, src_w, src_h, src_stride, timestamp_ms, masks, false)
+    }
+
+    /// Ingests a BGRA_8888 frame (native iOS `CVPixelBuffer` / `CGContext` 32Little layout)
+    /// with ARM64 NEON register-swizzled BGRA→RGB24 packing and zero per-frame allocations.
+    pub fn push_frame_bgra(
+        &mut self,
+        bgra: &[u8],
+        src_w: u32,
+        src_h: u32,
+        src_stride: u32,
+        timestamp_ms: u64,
+        masks: &[MaskRect],
+    ) -> Result<IngestResult, RetraceError> {
+        self.push_frame_4ch(bgra, src_w, src_h, src_stride, timestamp_ms, masks, true)
+    }
+
+    fn push_frame_4ch(
+        &mut self,
+        pixels: &[u8],
+        src_w: u32,
+        src_h: u32,
+        src_stride: u32,
+        timestamp_ms: u64,
+        masks: &[MaskRect],
+        is_bgra: bool,
+    ) -> Result<IngestResult, RetraceError> {
         let t0 = Instant::now();
 
         let (dst_w, dst_h) = ImageProcessor::compute_target_dims(
@@ -92,15 +123,27 @@ impl RetraceRecorder {
             self.config.max_height,
         );
 
-        self.processor.downscale_rgba_to_rgb(
-            rgba,
-            src_w,
-            src_h,
-            src_stride,
-            dst_w,
-            dst_h,
-            &mut self.curr_rgb,
-        )?;
+        if is_bgra {
+            self.processor.downscale_bgra_to_rgb(
+                pixels,
+                src_w,
+                src_h,
+                src_stride,
+                dst_w,
+                dst_h,
+                &mut self.curr_rgb,
+            )?;
+        } else {
+            self.processor.downscale_rgba_to_rgb(
+                pixels,
+                src_w,
+                src_h,
+                src_stride,
+                dst_w,
+                dst_h,
+                &mut self.curr_rgb,
+            )?;
+        }
 
         apply_masks_rgb(
             &mut self.curr_rgb,
@@ -205,6 +248,28 @@ impl RetraceRecorder {
         export_directory_to_webp(&self.config.storage_dir, output_path, options)
     }
 
+    /// Flushes the mmap buffer and exports the recorded timeline as a faststart H.264 MP4 file.
+    #[cfg(feature = "mp4")]
+    pub fn export_mp4_file(
+        &self,
+        output_path: impl AsRef<Path>,
+        options: &ExportOptions,
+    ) -> Result<ExportStats, RetraceError> {
+        self.storage.flush_sync()?;
+        export_directory_to_mp4(&self.config.storage_dir, output_path, options)
+    }
+
+    /// Flushes the mmap buffer and exports the recorded timeline in the requested container format.
+    pub fn export_file(
+        &self,
+        output_path: impl AsRef<Path>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<ExportStats, RetraceError> {
+        self.storage.flush_sync()?;
+        export_directory(&self.config.storage_dir, output_path, format, options)
+    }
+
     /// Inspects current storage contents without encoding.
     pub fn inspect(&self) -> Result<StorageInspection, RetraceError> {
         inspect_directory(&self.config.storage_dir)
@@ -265,6 +330,42 @@ pub fn inspect_directory(storage_dir: impl AsRef<Path>) -> Result<StorageInspect
     })
 }
 
+/// Standalone recovery & export in the requested format (`Webp` or `Mp4`).
+pub fn export_directory(
+    storage_dir: impl AsRef<Path>,
+    output_path: impl AsRef<Path>,
+    format: ExportFormat,
+    options: &ExportOptions,
+) -> Result<ExportStats, RetraceError> {
+    let (bytes, stats) = export_directory_bytes(storage_dir, format, options)?;
+    write_output_file(output_path.as_ref(), &bytes)?;
+    Ok(stats)
+}
+
+/// Standalone recovery & in-memory export in the requested format (`Webp` or `Mp4`).
+pub fn export_directory_bytes(
+    storage_dir: impl AsRef<Path>,
+    format: ExportFormat,
+    options: &ExportOptions,
+) -> Result<(Vec<u8>, ExportStats), RetraceError> {
+    match format {
+        ExportFormat::Webp => export_directory_to_webp_bytes(storage_dir, options),
+        ExportFormat::Mp4 => {
+            #[cfg(feature = "mp4")]
+            {
+                export_directory_to_mp4_bytes(storage_dir, options)
+            }
+            #[cfg(not(feature = "mp4"))]
+            {
+                let _ = (storage_dir, options);
+                Err(RetraceError::EncodeError(
+                    "MP4 export requires retrace-core built with the `mp4` feature".into(),
+                ))
+            }
+        }
+    }
+}
+
 /// Standalone recovery & Animated WebP export from any Retrace storage directory.
 pub fn export_directory_to_webp(
     storage_dir: impl AsRef<Path>,
@@ -272,12 +373,19 @@ pub fn export_directory_to_webp(
     options: &ExportOptions,
 ) -> Result<ExportStats, RetraceError> {
     let (bytes, stats) = export_directory_to_webp_bytes(storage_dir, options)?;
-    if let Some(parent) = output_path.as_ref().parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
-    }
-    fs::write(output_path, &bytes)?;
+    write_output_file(output_path.as_ref(), &bytes)?;
+    Ok(stats)
+}
+
+/// Standalone recovery & faststart H.264 MP4 export from any Retrace storage directory.
+#[cfg(feature = "mp4")]
+pub fn export_directory_to_mp4(
+    storage_dir: impl AsRef<Path>,
+    output_path: impl AsRef<Path>,
+    options: &ExportOptions,
+) -> Result<ExportStats, RetraceError> {
+    let (bytes, stats) = export_directory_to_mp4_bytes(storage_dir, options)?;
+    write_output_file(output_path.as_ref(), &bytes)?;
     Ok(stats)
 }
 
@@ -289,8 +397,98 @@ pub fn export_directory_to_webp_bytes(
     storage_dir: impl AsRef<Path>,
     options: &ExportOptions,
 ) -> Result<(Vec<u8>, ExportStats), RetraceError> {
+    replay_directory_into_muxer(storage_dir.as_ref(), options, |w, h| {
+        Ok(WebpSink(AnimatedWebpMuxer::new(w, h)))
+    })
+}
+
+/// Same as [`export_directory_to_mp4`], returning the encoded faststart H.264 MP4 bytes in memory.
+#[cfg(feature = "mp4")]
+pub fn export_directory_to_mp4_bytes(
+    storage_dir: impl AsRef<Path>,
+    options: &ExportOptions,
+) -> Result<(Vec<u8>, ExportStats), RetraceError> {
+    replay_directory_into_muxer(storage_dir.as_ref(), options, |w, h| {
+        Ok(Mp4Sink(Mp4Muxer::new(w, h)?))
+    })
+}
+
+fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), RetraceError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+trait ReplayMuxer {
+    fn push_frame(
+        &mut self,
+        canvas_rgb: &[u8],
+        dirty: Option<DirtyRect>,
+        duration_ms: u32,
+    ) -> Result<(), RetraceError>;
+    fn extend_last_duration(&mut self, duration_ms: u32);
+    fn finish(self) -> Result<Vec<u8>, RetraceError>;
+}
+
+struct WebpSink(AnimatedWebpMuxer);
+
+impl ReplayMuxer for WebpSink {
+    fn push_frame(
+        &mut self,
+        canvas_rgb: &[u8],
+        dirty: Option<DirtyRect>,
+        duration_ms: u32,
+    ) -> Result<(), RetraceError> {
+        self.0.push_frame(canvas_rgb, dirty, duration_ms)
+    }
+
+    fn extend_last_duration(&mut self, duration_ms: u32) {
+        self.0.extend_last_duration(duration_ms);
+    }
+
+    fn finish(self) -> Result<Vec<u8>, RetraceError> {
+        self.0.finish()
+    }
+}
+
+#[cfg(feature = "mp4")]
+struct Mp4Sink(Mp4Muxer);
+
+#[cfg(feature = "mp4")]
+impl ReplayMuxer for Mp4Sink {
+    fn push_frame(
+        &mut self,
+        canvas_rgb: &[u8],
+        _dirty: Option<DirtyRect>,
+        duration_ms: u32,
+    ) -> Result<(), RetraceError> {
+        self.0.push_frame(canvas_rgb, duration_ms)
+    }
+
+    fn extend_last_duration(&mut self, duration_ms: u32) {
+        self.0.extend_last_duration(duration_ms);
+    }
+
+    fn finish(self) -> Result<Vec<u8>, RetraceError> {
+        self.0.finish()
+    }
+}
+
+fn replay_directory_into_muxer<M, F>(
+    storage_dir: &Path,
+    options: &ExportOptions,
+    mut make_muxer: F,
+) -> Result<(Vec<u8>, ExportStats), RetraceError>
+where
+    M: ReplayMuxer,
+    F: FnMut(u32, u32) -> Result<M, RetraceError>,
+{
     let t0 = Instant::now();
-    let recovered = recover_directory(storage_dir.as_ref())?;
+    let recovered = recover_directory(storage_dir)?;
     if recovered.records.is_empty() {
         return Err(RetraceError::EmptyReplay);
     }
@@ -350,7 +548,7 @@ pub fn export_directory_to_webp_bytes(
     let mut canvas_rgb: Vec<u8> = Vec::new();
     let mut canvas_w = 0u32;
     let mut canvas_h = 0u32;
-    let mut muxer: Option<AnimatedWebpMuxer> = None;
+    let mut muxer: Option<M> = None;
 
     let mut emitted_frames = 0usize;
     let mut first_emitted_ts = 0u64;
@@ -365,10 +563,10 @@ pub fn export_directory_to_webp_bytes(
             RecordKind::HeartbeatSkip => {
                 if let Some(prev_ts) = last_frame_ts {
                     last_frame_end_ts = r.timestamp_ms;
-                    let dur = (last_frame_end_ts.saturating_sub(prev_ts) as u32).clamp(
-                        options.min_frame_duration_ms,
-                        options.max_frame_duration_ms,
-                    );
+                    let dur = last_frame_end_ts.saturating_sub(prev_ts).clamp(
+                        options.min_frame_duration_ms as u64,
+                        options.max_frame_duration_ms as u64,
+                    ) as u32;
                     if let Some(ref mut m) = muxer {
                         m.extend_last_duration(dur);
                     }
@@ -403,10 +601,10 @@ pub fn export_directory_to_webp_bytes(
 
                 // Update duration of the previous frame now that we know this frame's exact timestamp
                 if let (Some(prev_ts), Some(ref mut m)) = (last_frame_ts, &mut muxer) {
-                    let dur = (r.timestamp_ms.saturating_sub(prev_ts) as u32).clamp(
-                        options.min_frame_duration_ms,
-                        options.max_frame_duration_ms,
-                    );
+                    let dur = r.timestamp_ms.saturating_sub(prev_ts).clamp(
+                        options.min_frame_duration_ms as u64,
+                        options.max_frame_duration_ms as u64,
+                    ) as u32;
                     m.extend_last_duration(dur);
                 }
 
@@ -446,8 +644,12 @@ pub fn export_directory_to_webp_bytes(
                     }
                 }
 
-                let m = muxer.get_or_insert_with(|| AnimatedWebpMuxer::new(canvas_w, canvas_h));
-                m.push_frame(&canvas_rgb, Some(dirty), options.tail_frame_duration_ms)?;
+                if muxer.is_none() {
+                    muxer = Some(make_muxer(canvas_w, canvas_h)?);
+                }
+                if let Some(ref mut m) = muxer {
+                    m.push_frame(&canvas_rgb, Some(dirty), options.tail_frame_duration_ms)?;
+                }
 
                 // Restore clean pixels under the touch indicator so next delta diff stays exact!
                 if let Some(patch) = patch_backup {
@@ -468,7 +670,7 @@ pub fn export_directory_to_webp_bytes(
     let Some(final_muxer) = muxer else {
         return Err(RetraceError::EmptyReplay);
     };
-    let webp_bytes = final_muxer.finish()?;
+    let out_bytes = final_muxer.finish()?;
 
     let final_ts = last_frame_ts.unwrap_or(first_emitted_ts);
     let end_ts = last_frame_end_ts.max(final_ts + options.tail_frame_duration_ms as u64);
@@ -479,13 +681,13 @@ pub fn export_directory_to_webp_bytes(
         duration_ms: end_ts.saturating_sub(first_emitted_ts),
         width: canvas_w,
         height: canvas_h,
-        output_bytes: webp_bytes.len(),
+        output_bytes: out_bytes.len(),
         recovered_segments: recovered.recovered_segments,
         skipped_corrupt_tail: recovered.skipped_corrupt_tail,
         encode_elapsed_ms: t0.elapsed().as_millis() as u64,
     };
 
-    Ok((webp_bytes, stats))
+    Ok((out_bytes, stats))
 }
 
 #[cfg(test)]
@@ -676,5 +878,56 @@ mod tests {
         let (_bytes, stats) =
             export_directory_to_webp_bytes(dir.path(), &ExportOptions::default()).unwrap();
         assert!(stats.frame_count >= 5);
+    }
+
+    #[cfg(feature = "mp4")]
+    #[test]
+    fn end_to_end_bgra_ingest_and_faststart_mp4_export() {
+        let dir = tempdir().unwrap();
+        let cfg = RecorderConfig::new(dir.path());
+        let mut rec = RetraceRecorder::open(cfg).unwrap();
+
+        let w = 360u32;
+        let h = 640u32;
+        let mask = MaskRect::from_pixels(40.0, 120.0, 280.0, 60.0, w, h);
+
+        for i in 0..8u32 {
+            let rgba = make_synthetic_ui_rgba(w, h, i);
+            // Convert synthetic RGBA to BGRA (iOS CVPixelBuffer layout)
+            let mut bgra = rgba.clone();
+            for px in bgra.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            rec.push_frame_bgra(&bgra, w, h, w * 4, 2_000 + (i as u64) * 350, &[mask])
+                .unwrap();
+            if i == 2 {
+                rec.push_touch(TouchPoint {
+                    x: 0.5,
+                    y: 0.5,
+                    timestamp_ms: 2_000 + (i as u64) * 350,
+                    kind: TouchKind::Down,
+                })
+                .unwrap();
+            }
+        }
+        rec.push_heartbeat(6_000).unwrap();
+
+        let (mp4_bytes, stats) =
+            export_directory_to_mp4_bytes(dir.path(), &ExportOptions::default()).unwrap();
+        assert_eq!(stats.width, 360);
+        assert_eq!(stats.height, 640);
+        assert_eq!(stats.frame_count, 8);
+        assert!(mp4_bytes.len() > 200);
+
+        // Verify ISO BMFF faststart box ordering: ftyp -> moov -> mdat
+        assert_eq!(&mp4_bytes[4..8], b"ftyp");
+        let ftyp_size = u32::from_be_bytes(mp4_bytes[0..4].try_into().unwrap()) as usize;
+        assert_eq!(&mp4_bytes[ftyp_size + 4..ftyp_size + 8], b"moov");
+        let moov_size =
+            u32::from_be_bytes(mp4_bytes[ftyp_size..ftyp_size + 4].try_into().unwrap()) as usize;
+        let mdat_off = ftyp_size + moov_size;
+        assert_eq!(&mp4_bytes[mdat_off + 4..mdat_off + 8], b"mdat");
+        assert!(mp4_bytes.windows(4).any(|w| w == b"avcC"));
+        assert!(mp4_bytes.windows(4).any(|w| w == b"stts"));
     }
 }

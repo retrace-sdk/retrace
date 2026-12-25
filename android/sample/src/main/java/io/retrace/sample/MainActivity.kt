@@ -2,9 +2,11 @@ package io.retrace.sample
 
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.ImageView
+import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -44,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.retrace.android.ExportFormat
 import io.retrace.android.ExportResult
 import io.retrace.android.Retrace
 import io.retrace.android.retraceMask
@@ -191,18 +194,18 @@ private fun RetraceDemoScreen() {
         // Export & Crash controls
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
                 modifier = Modifier.weight(1f),
                 onClick = {
                     scope.launch {
                         statusMessage = "Animated WebP 내보내는 중..."
-                        runCatching { Retrace.exportReplay(context) }
+                        runCatching { Retrace.exportReplay(context, format = ExportFormat.WEBP) }
                             .onSuccess { res ->
                                 exportResult = res
                                 statusMessage =
-                                    "완료: ${res.frameCount}프레임 · ${res.outputBytes / 1024}KB · ${res.encodeElapsedMs}ms"
+                                    "WebP 완료: ${res.frameCount}프레임 · ${res.outputBytes / 1024}KB · ${res.encodeElapsedMs}ms"
                             }
                             .onFailure { e ->
                                 statusMessage = "실패: ${e.message}"
@@ -210,7 +213,27 @@ private fun RetraceDemoScreen() {
                     }
                 },
             ) {
-                Text("30초 WebP 저장")
+                Text("WebP 저장")
+            }
+
+            Button(
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    scope.launch {
+                        statusMessage = "H.264 MP4 내보내는 중..."
+                        runCatching { Retrace.exportMp4(context) }
+                            .onSuccess { res ->
+                                exportResult = res
+                                statusMessage =
+                                    "MP4 완료: ${res.frameCount}프레임 · ${res.outputBytes / 1024}KB · ${res.encodeElapsedMs}ms"
+                            }
+                            .onFailure { e ->
+                                statusMessage = "실패: ${e.message}"
+                            }
+                    }
+                },
+            ) {
+                Text("MP4 저장")
             }
 
             Button(
@@ -220,16 +243,16 @@ private fun RetraceDemoScreen() {
                     throw IllegalStateException("Simulated checkout crash at tap #$counter")
                 },
             ) {
-                Text("의도적 크래시")
+                Text("크래시")
             }
         }
 
-        // Exported Animated WebP inline preview
+        // Exported replay inline preview (Animated WebP or H.264 MP4)
         exportResult?.let { res ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "생성된 리플레이 미리보기 (${res.width}x${res.height}, ${res.outputBytes / 1024} KB)",
+                        text = "생성된 리플레이 미리보기 (${res.file.extension.uppercase()}, ${res.width}x${res.height}, ${res.outputBytes / 1024} KB)",
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
@@ -237,7 +260,9 @@ private fun RetraceDemoScreen() {
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF64748B),
                     )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    if (res.file.extension.equals("mp4", ignoreCase = true)) {
+                        Mp4VideoPreview(file = res.file)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         AnimatedWebpPreview(file = res.file)
                     } else {
                         Text("API 28+에서 인앱 WebP 미리보기를 지원합니다.")
@@ -274,6 +299,36 @@ private fun AnimatedWebpPreview(file: File) {
                     if (drawable is AnimatedImageDrawable) {
                         drawable.start()
                     }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun Mp4VideoPreview(file: File) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(360.dp)
+            .background(Color(0xFF0F172A), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = true
+                        start()
+                    }
+                }
+            },
+            update = { view ->
+                if (view.tag != file) {
+                    view.tag = file
+                    view.setVideoURI(Uri.fromFile(file))
+                    view.start()
                 }
             },
         )

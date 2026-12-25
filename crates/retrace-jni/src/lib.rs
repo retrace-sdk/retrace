@@ -8,8 +8,8 @@ use jni::sys::{jboolean, jfloat, jint, jlong, jlongArray, JNI_TRUE};
 use jni::JNIEnv;
 
 use retrace_core::{
-    export_directory_to_webp, inspect_directory, ExportOptions, IngestResult, MaskRect, MaskStyle,
-    RecorderConfig, RetraceRecorder, TouchKind, TouchPoint,
+    export_directory, inspect_directory, ExportFormat, ExportOptions, IngestResult, MaskRect,
+    MaskStyle, RecorderConfig, RetraceRecorder, TouchKind, TouchPoint,
 };
 
 struct Handle(Mutex<RetraceRecorder>);
@@ -490,26 +490,25 @@ pub extern "system" fn Java_io_retrace_android_RetraceNative_nativeClear(
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_io_retrace_android_RetraceNative_nativeExportWebp(
-    mut env: JNIEnv,
-    _class: JClass,
+fn export_common(
+    env: &mut JNIEnv,
     storage_dir: JString,
     output_path: JString,
     max_duration_ms: jlong,
     render_touches: jboolean,
+    format: ExportFormat,
 ) -> jlongArray {
     let dir_str: String = match env.get_string(&storage_dir) {
         Ok(s) => s.into(),
         Err(e) => {
-            throw_runtime(&mut env, &format!("Invalid storage_dir: {e}"));
+            throw_runtime(env, &format!("Invalid storage_dir: {e}"));
             return std::ptr::null_mut();
         }
     };
     let out_str: String = match env.get_string(&output_path) {
         Ok(s) => s.into(),
         Err(e) => {
-            throw_runtime(&mut env, &format!("Invalid output_path: {e}"));
+            throw_runtime(env, &format!("Invalid output_path: {e}"));
             return std::ptr::null_mut();
         }
     };
@@ -524,9 +523,9 @@ pub extern "system" fn Java_io_retrace_android_RetraceNative_nativeExportWebp(
         ..ExportOptions::default()
     };
 
-    match export_directory_to_webp(&dir_str, &out_str, &opts) {
+    match export_directory(&dir_str, &out_str, format, &opts) {
         Ok(stats) => make_long_array(
-            &mut env,
+            env,
             &[
                 stats.frame_count as jlong,
                 stats.touch_count as jlong,
@@ -538,10 +537,48 @@ pub extern "system" fn Java_io_retrace_android_RetraceNative_nativeExportWebp(
             ],
         ),
         Err(e) => {
-            throw_runtime(&mut env, &format!("export failed: {e}"));
+            throw_runtime(env, &format!("export failed: {e}"));
             std::ptr::null_mut()
         }
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_retrace_android_RetraceNative_nativeExportWebp(
+    mut env: JNIEnv,
+    _class: JClass,
+    storage_dir: JString,
+    output_path: JString,
+    max_duration_ms: jlong,
+    render_touches: jboolean,
+) -> jlongArray {
+    export_common(
+        &mut env,
+        storage_dir,
+        output_path,
+        max_duration_ms,
+        render_touches,
+        ExportFormat::Webp,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_retrace_android_RetraceNative_nativeExportMp4(
+    mut env: JNIEnv,
+    _class: JClass,
+    storage_dir: JString,
+    output_path: JString,
+    max_duration_ms: jlong,
+    render_touches: jboolean,
+) -> jlongArray {
+    export_common(
+        &mut env,
+        storage_dir,
+        output_path,
+        max_duration_ms,
+        render_touches,
+        ExportFormat::Mp4,
+    )
 }
 
 #[no_mangle]
