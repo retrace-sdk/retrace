@@ -48,6 +48,7 @@ impl ImageProcessor {
     /// Fast path: when Android `PixelCopy` or iOS `CGContext` already scaled the buffer to
     /// `(dst_w, dst_h)`, CPU downscaling is skipped completely and pixels go straight into
     /// SIMD RGBA->RGB24 packing.
+    #[allow(clippy::too_many_arguments)]
     pub fn downscale_rgba_to_rgb(
         &mut self,
         src_rgba: &[u8],
@@ -63,6 +64,7 @@ impl ImageProcessor {
 
     /// Downscales a BGRA_8888 frame (common on iOS `CVPixelBuffer` / `CGContext` 32Little)
     /// using SIMD and writes tightly packed RGB24 pixels into `out_rgb`.
+    #[allow(clippy::too_many_arguments)]
     pub fn downscale_bgra_to_rgb(
         &mut self,
         src_bgra: &[u8],
@@ -76,6 +78,7 @@ impl ImageProcessor {
         self.downscale_4ch_to_rgb(src_bgra, src_w, src_h, src_stride, dst_w, dst_h, true, out_rgb)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn downscale_4ch_to_rgb(
         &mut self,
         src: &[u8],
@@ -305,6 +308,9 @@ pub fn apply_masks_rgb(
     let h = height as usize;
 
     for m in masks {
+        if !m.x.is_finite() || !m.y.is_finite() || !m.width.is_finite() || !m.height.is_finite() {
+            continue;
+        }
         let x0 = ((m.x.clamp(0.0, 1.0) * width as f32).floor() as usize).min(w);
         let y0 = ((m.y.clamp(0.0, 1.0) * height as f32).floor() as usize).min(h);
         let x1 = (((m.x + m.width).clamp(0.0, 1.0) * width as f32).ceil() as usize).min(w);
@@ -355,10 +361,14 @@ pub fn apply_masks_rgb(
                                 count += 1;
                             }
                         }
-                        if count > 0 {
-                            let r = (r_sum / count) as u8;
-                            let g = (g_sum / count) as u8;
-                            let b = (b_sum / count) as u8;
+                        if let (Some(r), Some(g), Some(b)) = (
+                            r_sum.checked_div(count),
+                            g_sum.checked_div(count),
+                            b_sum.checked_div(count),
+                        ) {
+                            let r = r as u8;
+                            let g = g as u8;
+                            let b = b as u8;
                             for y in by..by_end {
                                 let row_off = y * w;
                                 for x in bx..bx_end {

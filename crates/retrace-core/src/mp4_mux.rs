@@ -205,7 +205,7 @@ impl Mp4Muxer {
         out.extend_from_slice(&self.mdat);
 
         // Keep `offset` field used in debug assertions
-        debug_assert!(self.samples.first().map_or(true, |s| s.offset == 0));
+        debug_assert!(self.samples.first().is_none_or(|s| s.offset == 0));
 
         Ok(out)
     }

@@ -14,6 +14,7 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
@@ -156,6 +157,14 @@ internal class ScreenCapturer(
             val window = activity.window
             val decor = window?.decorView
             if (window == null || decor == null || !decor.isAttachedToWindow || decor.width <= 0 || decor.height <= 0) {
+                inFlight.set(false)
+                return@post
+            }
+
+            // Respect FLAG_SECURE (banking, PIN keypads, DRM) by skipping capture completely.
+            if (config.respectFlagSecure &&
+                (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+            ) {
                 inFlight.set(false)
                 return@post
             }

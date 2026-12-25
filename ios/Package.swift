@@ -21,6 +21,9 @@ let package = Package(
         .target(
             name: "Retrace",
             dependencies: ["RetraceFFI"],
+            resources: [
+                .copy("PrivacyInfo.xcprivacy"),
+            ],
             linkerSettings: [
                 .linkedLibrary("c++"),
             ]

@@ -25,6 +25,12 @@ public final class RetraceEngine: @unchecked Sendable {
         var resourceValues = URLResourceValues()
         resourceValues.isExcludedFromBackup = true
         try? dirURL.setResourceValues(resourceValues)
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: storageDirectory.path
+        )
+        #endif
 
         let raw: OpaquePointer? = storageDirectory.path.withCString { cPath in
             retrace_open(
