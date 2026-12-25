@@ -11,7 +11,7 @@ mp4 = ["dep:openh264"]
 
 [dependencies]
 crc32fast = "1.4"
-fast_image_resize = "5.1"
+fast_image_resize = "6.2"
 image-webp = "0.2"
 lz4_flex = { version = "0.11", default-features = false }
 memmap2 = "0.9"
