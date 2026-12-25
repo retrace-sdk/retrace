@@ -4,6 +4,17 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to sync to retrace-sdk/retrace-ios (e.g. v0.1.1)"
+        required: true
+        type: string
+      dry_run:
+        description: "Preview sync changes without committing, pushing, or tagging"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -13,6 +24,7 @@ permissions:
 jobs:
   build-android-aar:
     name: Build Release AAR
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +67,7 @@ jobs:
 
   build-ios-xcframework:
     name: Build Release XCFramework
+    if: github.event_name == 'push'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -76,6 +89,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-android-aar, build-ios-xcframework]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -94,3 +108,202 @@ jobs:
         with:
           generate_release_notes: true
           files: artifacts/*
+
+  sync-retrace-ios:
+    name: Sync retrace-sdk/retrace-ios
+    needs: [publish-release]
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && needs.publish-release.result == 'success') ||
+        github.event_name == 'workflow_dispatch'
+      ) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Resolve release tag and mode
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_TAG="$INPUT_TAG"
+            DRY_RUN="${INPUT_DRY_RUN:-false}"
+          else
+            RAW_TAG="$REF_NAME"
+            DRY_RUN="false"
+          fi
+          CLEAN_VERSION="${RAW_TAG#v}"
+          if ! printf '%s' "$CLEAN_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.+-]+)?$'; then
+            echo "::error::Invalid release tag/version: $RAW_TAG"
+            exit 1
+          fi
+          RELEASE_TAG="v${CLEAN_VERSION}"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "clean_version=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+
+      - name: Check RETRACE_IOS_SYNC_TOKEN configuration
+        id: auth
+        env:
+          RETRACE_IOS_SYNC_TOKEN: ${{ secrets.RETRACE_IOS_SYNC_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -n "$RETRACE_IOS_SYNC_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=false" >> "$GITHUB_OUTPUT"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "::notice::RETRACE_IOS_SYNC_TOKEN is not configured; continuing because dry_run=true."
+            exit 0
+          fi
+          echo "::notice::RETRACE_IOS_SYNC_TOKEN is not configured; skipping automatic sync to retrace-sdk/retrace-ios."
+          {
+            echo "### iOS SwiftPM Sync Skipped (\`retrace-sdk/retrace-ios\`)"
+            echo ""
+            echo "Repository secret \`RETRACE_IOS_SYNC_TOKEN\` is not configured yet, so automatic sync was skipped without failing the release."
+            echo ""
+            echo "To enable automatic sync on future \`v*\` tags:"
+            echo "1. Create a fine-grained PAT (or GitHub App token) with **Contents: Read and write** on \`retrace-sdk/retrace-ios\`."
+            echo "2. Add it as repository secret \`RETRACE_IOS_SYNC_TOKEN\` in \`${REPO}\`."
+            echo ""
+            echo "#### One-line manual fallback"
+            echo '```bash'
+            echo "gh release download ${RELEASE_TAG} -R ${REPO} -p 'RetraceFFI-${RELEASE_TAG}.xcframework.zip.sha256' -O /tmp/RetraceFFI-${RELEASE_TAG}.sha256 && git clone https://github.com/retrace-sdk/retrace-ios.git /tmp/retrace-ios && ./scripts/sync-retrace-ios.sh --version ${RELEASE_TAG} --checksum-file /tmp/RetraceFFI-${RELEASE_TAG}.sha256 --target /tmp/retrace-ios"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout retrace (workflow ref)
+        if: steps.auth.outputs.configured == 'true' || steps.meta.outputs.dry_run == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: retrace
+
+      - name: Checkout retrace at release tag (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && (steps.auth.outputs.configured == 'true' || steps.meta.outputs.dry_run == 'true')
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.release_tag }}
+          path: retrace-source
+
+      - name: Download iOS checksum artifact (tag push)
+        if: github.event_name == 'push' && steps.auth.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-artifacts
+          path: release-checksum
+          pattern: "*.sha256"
+
+      - name: Download XCFramework checksum from GitHub Release (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch' && (steps.auth.outputs.configured == 'true' || steps.meta.outputs.dry_run == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p release-checksum
+          gh release download "$RELEASE_TAG" \
+            -R "$REPO" \
+            -p "RetraceFFI-${RELEASE_TAG}.xcframework.zip.sha256" \
+            -D release-checksum
+
+      - name: Checkout retrace-sdk/retrace-ios
+        if: steps.auth.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: retrace-sdk/retrace-ios
+          ref: main
+          token: ${{ secrets.RETRACE_IOS_SYNC_TOKEN }}
+          path: retrace-ios
+
+      - name: Checkout retrace-sdk/retrace-ios (public dry-run)
+        if: steps.auth.outputs.configured != 'true' && steps.meta.outputs.dry_run == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: retrace-sdk/retrace-ios
+          ref: main
+          path: retrace-ios
+
+      - name: Sync iOS SwiftPM repository
+        if: steps.auth.outputs.configured == 'true' || steps.meta.outputs.dry_run == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          CLEAN_VERSION: ${{ steps.meta.outputs.clean_version }}
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+          REPO: ${{ github.repository }}
+        run: |
+          SOURCE_DIR="retrace"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SOURCE_DIR="retrace-source"
+          fi
+          CHECKSUM_FILE="release-checksum/RetraceFFI-${RELEASE_TAG}.xcframework.zip.sha256"
+          if [ ! -r "$CHECKSUM_FILE" ]; then
+            echo "::error::Expected checksum file not found: $CHECKSUM_FILE"
+            exit 1
+          fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            ./retrace/scripts/sync-retrace-ios.sh \
+              --version "$RELEASE_TAG" \
+              --checksum-file "$CHECKSUM_FILE" \
+              --source "$SOURCE_DIR" \
+              --target retrace-ios \
+              --dry-run
+            {
+              echo "### iOS SwiftPM Sync Dry Run (\`retrace-sdk/retrace-ios\`)"
+              echo ""
+              echo "Previewed sync for \`${RELEASE_TAG}\` without modifying, committing, pushing, or tagging \`retrace-sdk/retrace-ios\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          ./retrace/scripts/sync-retrace-ios.sh \
+            --version "$RELEASE_TAG" \
+            --checksum-file "$CHECKSUM_FILE" \
+            --source "$SOURCE_DIR" \
+            --target retrace-ios
+
+          cd retrace-ios
+          git status --short
+          git add -A -- Sources/Retrace Tests/RetraceTests Package.swift
+          if [ -f README.md ]; then
+            git add -- README.md
+          fi
+
+          if ! git diff --cached --quiet; then
+            git diff --cached --stat
+            git diff --cached -- Package.swift
+            git -c user.name="KimSungBeen" \
+                -c user.email="57839497+KimSungBeen@users.noreply.github.com" \
+                commit -m "chore: release ${RELEASE_TAG} (sync from ${REPO}@${RELEASE_TAG})"
+            git push origin HEAD:main
+            COMMIT_STATUS="Committed and pushed to \`main\`."
+          else
+            COMMIT_STATUS="No file changes needed (\`main\` already up to date)."
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${CLEAN_VERSION}" >/dev/null 2>&1; then
+            echo "::notice::Tag ${CLEAN_VERSION} already exists on retrace-sdk/retrace-ios; skipping tag creation."
+            TAG_STATUS="Tag \`${CLEAN_VERSION}\` already existed (left unchanged)."
+          else
+            git -c user.name="KimSungBeen" \
+                -c user.email="57839497+KimSungBeen@users.noreply.github.com" \
+                tag -a "${CLEAN_VERSION}" -m "Retrace iOS Swift Package ${CLEAN_VERSION}"
+            git push origin "refs/tags/${CLEAN_VERSION}"
+            TAG_STATUS="Created and pushed tag \`${CLEAN_VERSION}\`."
+          fi
+
+          {
+            echo "### iOS SwiftPM Sync Completed (\`retrace-sdk/retrace-ios\`)"
+            echo ""
+            echo "- Release: \`${RELEASE_TAG}\`"
+            echo "- Branch: ${COMMIT_STATUS}"
+            echo "- Tag: ${TAG_STATUS}"
+          } >> "$GITHUB_STEP_SUMMARY"
