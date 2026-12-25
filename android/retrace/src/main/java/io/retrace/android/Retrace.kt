@@ -104,26 +104,38 @@ object Retrace {
 
     /**
      * Recovers surviving frames from the rotating mmap ring buffer and encodes them into a
-     * standalone, playable Animated WebP file on a background dispatcher.
+     * standalone, playable Animated WebP or H.264 MP4 file on a background dispatcher.
      */
     suspend fun exportReplay(
         context: Context,
-        outputFile: File = File(context.cacheDir, "retrace_${System.currentTimeMillis()}.webp"),
+        outputFile: File? = null,
         maxDurationMs: Long = 30_000L,
         renderTouches: Boolean = true,
+        format: ExportFormat = ExportFormat.WEBP,
     ): ExportResult = withContext(Dispatchers.IO) {
         val h = nativeHandle.get()
         if (h != 0L) {
             RetraceNative.nativeFlushAsync(h)
         }
-        val stats = RetraceNative.nativeExportWebp(
-            storageDir = storageDir(context).absolutePath,
-            outputPath = outputFile.absolutePath,
-            maxDurationMs = maxDurationMs,
-            renderTouches = renderTouches,
-        )
+        val targetFile = outputFile
+            ?: File(context.cacheDir, "retrace_${System.currentTimeMillis()}.${format.fileExtension}")
+        val dirPath = storageDir(context).absolutePath
+        val stats = when (format) {
+            ExportFormat.WEBP -> RetraceNative.nativeExportWebp(
+                storageDir = dirPath,
+                outputPath = targetFile.absolutePath,
+                maxDurationMs = maxDurationMs,
+                renderTouches = renderTouches,
+            )
+            ExportFormat.MP4 -> RetraceNative.nativeExportMp4(
+                storageDir = dirPath,
+                outputPath = targetFile.absolutePath,
+                maxDurationMs = maxDurationMs,
+                renderTouches = renderTouches,
+            )
+        }
         ExportResult(
-            file = outputFile,
+            file = targetFile,
             frameCount = stats[0].toInt(),
             touchCount = stats[1].toInt(),
             durationMs = stats[2],
@@ -133,6 +145,20 @@ object Retrace {
             encodeElapsedMs = stats[6],
         )
     }
+
+    /** Convenience wrapper for exporting a faststart H.264 MP4 replay. */
+    suspend fun exportMp4(
+        context: Context,
+        outputFile: File? = null,
+        maxDurationMs: Long = 30_000L,
+        renderTouches: Boolean = true,
+    ): ExportResult = exportReplay(
+        context = context,
+        outputFile = outputFile,
+        maxDurationMs = maxDurationMs,
+        renderTouches = renderTouches,
+        format = ExportFormat.MP4,
+    )
 
     /** Inspects the current mmap ring buffer without running WebP encoding. */
     fun inspect(context: Context): InspectionResult {

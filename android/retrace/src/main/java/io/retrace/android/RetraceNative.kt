@@ -84,5 +84,13 @@ internal object RetraceNative {
     ): LongArray
 
     @JvmStatic
+    external fun nativeExportMp4(
+        storageDir: String,
+        outputPath: String,
+        maxDurationMs: Long,
+        renderTouches: Boolean,
+    ): LongArray
+
+    @JvmStatic
     external fun nativeInspect(storageDir: String): LongArray
 }

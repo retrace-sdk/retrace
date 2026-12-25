@@ -153,7 +153,27 @@ impl Default for ExportOptions {
     }
 }
 
-/// Statistics returned after exporting an Animated WebP replay.
+/// Output container format when exporting a replay from the mmap ring buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ExportFormat {
+    /// Lossless dirty-subrect Animated WebP (`VP8X` + `ANIM` + `ANMF` + `VP8L`).
+    Webp = 0,
+    /// Standard faststart H.264/AVC1 MP4 (`ftyp` + `moov` + `mdat`, VFR).
+    Mp4 = 1,
+}
+
+impl ExportFormat {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Webp),
+            1 => Some(Self::Mp4),
+            _ => None,
+        }
+    }
+}
+
+/// Statistics returned after exporting a replay (Animated WebP or MP4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportStats {
     pub frame_count: usize,

@@ -6,6 +6,14 @@ enum class MaskStyle(internal val nativeValue: Int) {
     PIXELATE(1),
 }
 
+/** Container format produced by [Retrace.exportReplay]. */
+enum class ExportFormat(val fileExtension: String) {
+    /** Lossless dirty-subrect Animated WebP (smallest for crisp UI, native in Slack/Jira/browsers). */
+    WEBP("webp"),
+    /** Standard faststart H.264/AVC1 MP4 (universal playback across web, Slack, Jira, QuickTime, video players). */
+    MP4("mp4"),
+}
+
 /** Configuration for [Retrace.install]. */
 data class RetraceConfig(
     /** Baseline capture rate when user is idle (default: 2 FPS = every 500ms). */

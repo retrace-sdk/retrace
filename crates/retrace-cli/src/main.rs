@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process;
 
 use retrace_core::{
-    export_directory_to_webp, inspect_directory, ExportOptions, MaskRect, RecordKind,
+    export_directory, inspect_directory, ExportFormat, ExportOptions, MaskRect, RecordKind,
     RecorderConfig, RetraceRecorder, TouchKind, TouchPoint,
 };
 
@@ -13,8 +13,8 @@ fn usage() -> ! {
          \n\
          USAGE:\n\
          \tretrace-cli inspect <storage_dir>\n\
-         \tretrace-cli export  <storage_dir> <output.webp> [--max-seconds N] [--no-touches]\n\
-         \tretrace-cli bench   [--frames N] [--out demo.webp]"
+         \tretrace-cli export  <storage_dir> <output.webp|output.mp4> [--format webp|mp4] [--max-seconds N] [--no-touches]\n\
+         \tretrace-cli bench   [--frames N] [--out demo.webp] [--out-mp4 demo.mp4]"
     );
     process::exit(1);
 }
@@ -55,9 +55,21 @@ fn main() {
             let dir = &args[2];
             let out = &args[3];
             let mut opts = ExportOptions::default();
+            let mut explicit_format: Option<ExportFormat> = None;
             let mut idx = 4;
             while idx < args.len() {
                 match args[idx].as_str() {
+                    "--format" if idx + 1 < args.len() => {
+                        explicit_format = match args[idx + 1].to_ascii_lowercase().as_str() {
+                            "mp4" => Some(ExportFormat::Mp4),
+                            "webp" => Some(ExportFormat::Webp),
+                            other => {
+                                eprintln!("Unknown format '{other}': expected 'webp' or 'mp4'");
+                                process::exit(1);
+                            }
+                        };
+                        idx += 2;
+                    }
                     "--max-seconds" if idx + 1 < args.len() => {
                         let secs: u64 = args[idx + 1].parse().unwrap_or(30);
                         opts.max_duration_ms = if secs == 0 { None } else { Some(secs * 1000) };
@@ -70,9 +82,20 @@ fn main() {
                     _ => idx += 1,
                 }
             }
-            match export_directory_to_webp(dir, out, &opts) {
+            let format = explicit_format.unwrap_or_else(|| {
+                if out.to_ascii_lowercase().ends_with(".mp4") {
+                    ExportFormat::Mp4
+                } else {
+                    ExportFormat::Webp
+                }
+            });
+            let format_label = match format {
+                ExportFormat::Webp => "Animated WebP",
+                ExportFormat::Mp4 => "H.264 MP4",
+            };
+            match export_directory(dir, out, format, &opts) {
                 Ok(s) => {
-                    println!("Exported Animated WebP -> {out}");
+                    println!("Exported {format_label} -> {out}");
                     println!("  Resolution : {}x{}", s.width, s.height);
                     println!("  Frames     : {} ({:.2}s)", s.frame_count, s.duration_ms as f64 / 1000.0);
                     println!("  Touches    : {}", s.touch_count);
@@ -89,6 +112,7 @@ fn main() {
         "bench" => {
             let mut frames = 60u32;
             let mut out_path: Option<PathBuf> = None;
+            let mut out_mp4_path: Option<PathBuf> = None;
             let mut idx = 2;
             while idx < args.len() {
                 match args[idx].as_str() {
@@ -100,16 +124,20 @@ fn main() {
                         out_path = Some(PathBuf::from(&args[idx + 1]));
                         idx += 2;
                     }
+                    "--out-mp4" if idx + 1 < args.len() => {
+                        out_mp4_path = Some(PathBuf::from(&args[idx + 1]));
+                        idx += 2;
+                    }
                     _ => idx += 1,
                 }
             }
-            run_bench(frames, out_path);
+            run_bench(frames, out_path, out_mp4_path);
         }
         _ => usage(),
     }
 }
 
-fn run_bench(frames: u32, out_path: Option<PathBuf>) {
+fn run_bench(frames: u32, out_path: Option<PathBuf>, out_mp4_path: Option<PathBuf>) {
     let dir = env::temp_dir().join("retrace-bench-run");
     let _ = std::fs::remove_dir_all(&dir);
 
@@ -227,6 +255,16 @@ fn run_bench(frames: u32, out_path: Option<PathBuf>) {
     println!("  Frames exported : {} ({:.1}s)", stats.frame_count, stats.duration_ms as f64 / 1000.0);
     println!("  WebP file size  : {:.1} KB", stats.output_bytes as f64 / 1024.0);
     println!("  Encode time     : {} ms", stats.encode_elapsed_ms);
+
+    let out_mp4 = out_mp4_path.unwrap_or_else(|| dir.join("bench_replay.mp4"));
+    let mp4_stats = rec
+        .export_mp4_file(&out_mp4, &ExportOptions::default())
+        .expect("export mp4");
+    println!("=== Cold-Path H.264 MP4 Export ===");
+    println!("  Output file     : {}", out_mp4.display());
+    println!("  Frames exported : {} ({:.1}s)", mp4_stats.frame_count, mp4_stats.duration_ms as f64 / 1000.0);
+    println!("  MP4 file size   : {:.1} KB", mp4_stats.output_bytes as f64 / 1024.0);
+    println!("  Encode time     : {} ms", mp4_stats.encode_elapsed_ms);
 
     // Also benchmark Android GPU pre-scaled PixelCopy path (360x800 direct input -> 0 CPU resize!)
     let dir_gpu = env::temp_dir().join("retrace-bench-gpu");
