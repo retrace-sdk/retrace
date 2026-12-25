@@ -161,10 +161,9 @@ internal class ScreenCapturer(
                 return@post
             }
 
-            // Respect FLAG_SECURE (banking, PIN keypads, DRM) by skipping capture completely.
-            if (config.respectFlagSecure &&
+            val isFlagSecure =
                 (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-            ) {
+            if (isFlagSecure && config.respectFlagSecure) {
                 inFlight.set(false)
                 return@post
             }
@@ -177,12 +176,13 @@ internal class ScreenCapturer(
             )
 
             // Compute even target dimensions and let PixelCopy hardware-downscale on the GPU (API 26+),
-            // falling back to scaled Canvas draw on API 21–25.
+            // falling back to scaled Canvas draw on API 21–25 or on FLAG_SECURE windows when
+            // `respectFlagSecure` is disabled (since SurfaceFlinger blocks PixelCopy on FLAG_SECURE).
             val (dstW, dstH) = computeTargetDims(decor.width, decor.height, config.maxWidth, config.maxHeight)
             val bmp = ensureBitmap(dstW, dstH)
             val captureTs = System.currentTimeMillis()
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isFlagSecure) {
                 try {
                     PixelCopy.request(
                         window,

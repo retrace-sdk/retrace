@@ -36,8 +36,13 @@ data class RetraceConfig(
     val maskPaddingDp: Float = 4f,
     /** Automatically redact password/email EditText fields. */
     val maskPasswordsAutomatically: Boolean = true,
-    /** Automatically skip screen capture on windows marked with `WindowManager.LayoutParams.FLAG_SECURE`. */
-    val respectFlagSecure: Boolean = true,
+    /**
+     * Optional strict privacy mode: when `true`, skips capture completely on windows flagged with
+     * `WindowManager.LayoutParams.FLAG_SECURE` (e.g., PIN keypads, DRM).
+     * When `false` (default), Retrace falls back to in-process view rendering on `FLAG_SECURE`
+     * windows while still applying in-RAM PII masks (`retraceMask()` / password auto-masking).
+     */
+    val respectFlagSecure: Boolean = false,
     /** Record touch coordinates so exported replays show user tap ripples. */
     val recordTouches: Boolean = true,
     /** Install an UncaughtExceptionHandler hook that marks pending crash replays and flushes mmap. */

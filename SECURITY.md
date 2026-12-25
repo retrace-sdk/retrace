@@ -18,7 +18,7 @@ Security and user privacy are foundational to **Retrace**. Because Retrace captu
 ### 2. Anti-Spyware / Foreground-Only Scope
 - Retrace can **only** capture the host application's own foreground window (`Activity` on Android, active `UIWindow` on iOS).
 - It never uses `MediaProjection`, `AccessibilityService`, or system-wide `ReplayKit` broadcasts, and cannot capture other applications, the OS lock screen, or background activity.
-- Android windows flagged with `WindowManager.LayoutParams.FLAG_SECURE` (banking, PIN keypads, DRM) are **automatically skipped** by default (`respectFlagSecure = true`).
+- On Android, teams can optionally enable `RetraceConfig(respectFlagSecure = true)` to skip capture completely on windows flagged with `WindowManager.LayoutParams.FLAG_SECURE` (banking, PIN keypads, DRM). By default (`respectFlagSecure = false`), Retrace still applies in-RAM PII masking while allowing apps that set `FLAG_SECURE` against external screenshot tools to record in-app crash replays.
 
 ### 3. In-RAM PII Redaction & Fail-Closed Design
 - Sensitive regions (`Modifier.retraceMask()`, `View.setRetraceMasked(true)`, SwiftUI `.retraceMask()`, `UIView.retraceMasked`, and password/email/credit-card/OTP inputs) are overwritten **inside native Rust RAM** before pixels ever touch `mmap` storage.
