@@ -3,6 +3,10 @@ package io.retrace.android
 import android.app.Activity
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -163,56 +167,97 @@ internal class ScreenCapturer(
                 buffer = maskBuffer,
             )
 
-            // Compute even target dimensions and let PixelCopy hardware-downscale on the GPU!
+            // Compute even target dimensions and let PixelCopy hardware-downscale on the GPU (API 26+),
+            // falling back to scaled Canvas draw on API 21–25.
             val (dstW, dstH) = computeTargetDims(decor.width, decor.height, config.maxWidth, config.maxHeight)
             val bmp = ensureBitmap(dstW, dstH)
             val captureTs = System.currentTimeMillis()
 
-            try {
-                PixelCopy.request(
-                    window,
-                    bmp,
-                    { copyResult ->
-                        try {
-                            if (copyResult == PixelCopy.SUCCESS) {
-                                val h = nativeHandleProvider()
-                                if (h != 0L) {
-                                    val ok = RetraceNative.nativePushBitmap(
-                                        handle = h,
-                                        bitmap = bmp,
-                                        timestampMs = captureTs,
-                                        masks = maskBuffer.floats,
-                                        maskFloatCount = maskCount,
-                                        outStats = statsOut,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    PixelCopy.request(
+                        window,
+                        bmp,
+                        { copyResult ->
+                            try {
+                                if (copyResult == PixelCopy.SUCCESS) {
+                                    pushCapturedBitmap(
+                                        bmp = bmp,
+                                        captureTs = captureTs,
+                                        maskCount = maskCount,
+                                        targetFps = targetFps,
+                                        boosted = boosted,
                                     )
-                                    if (ok) {
-                                        hasCapturedInActivity.set(true)
-                                        onMetrics(
-                                            FrameMetrics(
-                                                seq = statsOut[0],
-                                                kind = FrameKind.fromCode(statsOut[1].toInt()),
-                                                dirtyTiles = statsOut[2].toInt(),
-                                                compressedBytes = statsOut[3].toInt(),
-                                                elapsedUs = statsOut[4],
-                                                currentTargetFps = targetFps,
-                                                isBoosted = boosted,
-                                                skippedGpuCopy = false,
-                                            )
-                                        )
-                                    }
                                 }
+                            } catch (_: Throwable) {
+                                // Never crash the host app from telemetry capture
+                            } finally {
+                                inFlight.set(false)
                             }
+                        },
+                        workerHandler,
+                    )
+                } catch (_: Throwable) {
+                    inFlight.set(false)
+                }
+            } else {
+                try {
+                    val canvas = Canvas(bmp)
+                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                    canvas.scale(dstW.toFloat() / decor.width, dstH.toFloat() / decor.height)
+                    decor.draw(canvas)
+                    workerHandler.post {
+                        try {
+                            pushCapturedBitmap(
+                                bmp = bmp,
+                                captureTs = captureTs,
+                                maskCount = maskCount,
+                                targetFps = targetFps,
+                                boosted = boosted,
+                            )
                         } catch (_: Throwable) {
-                            // Never crash the host app from telemetry capture
                         } finally {
                             inFlight.set(false)
                         }
-                    },
-                    workerHandler,
-                )
-            } catch (_: Throwable) {
-                inFlight.set(false)
+                    }
+                } catch (_: Throwable) {
+                    inFlight.set(false)
+                }
             }
+        }
+    }
+
+    private fun pushCapturedBitmap(
+        bmp: Bitmap,
+        captureTs: Long,
+        maskCount: Int,
+        targetFps: Int,
+        boosted: Boolean,
+    ) {
+        val h = nativeHandleProvider()
+        if (h == 0L) return
+        val ok = RetraceNative.nativePushBitmap(
+            handle = h,
+            bitmap = bmp,
+            timestampMs = captureTs,
+            masks = maskBuffer.floats,
+            maskFloatCount = maskCount,
+            outStats = statsOut,
+        )
+        if (ok) {
+            hasCapturedInActivity.set(true)
+            onMetrics(
+                FrameMetrics(
+                    seq = statsOut[0],
+                    kind = FrameKind.fromCode(statsOut[1].toInt()),
+                    dirtyTiles = statsOut[2].toInt(),
+                    compressedBytes = statsOut[3].toInt(),
+                    elapsedUs = statsOut[4],
+                    currentTargetFps = targetFps,
+                    isBoosted = boosted,
+                    skippedGpuCopy = false,
+                )
+            )
         }
     }
 

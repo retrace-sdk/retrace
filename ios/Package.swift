@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "Retrace",
     platforms: [
-        .iOS(.v15),
+        .iOS(.v13),
         .macOS(.v13),
     ],
     products: [

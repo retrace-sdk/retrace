@@ -74,8 +74,13 @@ internal class TouchInterceptor(
     override fun onDetachedFromWindow() = delegate.onDetachedFromWindow()
     override fun onPanelClosed(featureId: Int, menu: Menu) = delegate.onPanelClosed(featureId, menu)
     override fun onSearchRequested() = delegate.onSearchRequested()
+
+    @RequiresApi(Build.VERSION_CODES.M)
     override fun onSearchRequested(searchEvent: SearchEvent?) = delegate.onSearchRequested(searchEvent)
+
     override fun onWindowStartingActionMode(callback: ActionMode.Callback?) = delegate.onWindowStartingActionMode(callback)
+
+    @RequiresApi(Build.VERSION_CODES.M)
     override fun onWindowStartingActionMode(callback: ActionMode.Callback?, type: Int) = delegate.onWindowStartingActionMode(callback, type)
     override fun onActionModeStarted(mode: ActionMode?) = delegate.onActionModeStarted(mode)
     override fun onActionModeFinished(mode: ActionMode?) = delegate.onActionModeFinished(mode)
