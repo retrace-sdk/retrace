@@ -49,7 +49,11 @@
   ```swift
   .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0")
   ```
-- **Android (Release AAR)**：从 [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) 下载 `retrace-android-v0.1.0.aar`，并在 `build.gradle.kts` 中引入 `implementation(files("libs/retrace-android-v0.1.0.aar"))`。
+- **Android (Maven Central · API 21+)**：
+  ```kotlin
+  implementation("io.github.retrace-sdk:retrace-android:0.1.0")
+  ```
+  *（离线环境也可从 [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) 下载 `retrace-android-v0.1.0.aar`）*
 
 ## 快速上手
 

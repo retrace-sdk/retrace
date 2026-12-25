@@ -49,7 +49,11 @@
   ```swift
   .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0")
   ```
-- **Android (Release AAR)**: [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) から `retrace-android-v0.1.0.aar` を取得して `implementation(files("libs/retrace-android-v0.1.0.aar"))` で追加。
+- **Android (Maven Central · API 21+)**:
+  ```kotlin
+  implementation("io.github.retrace-sdk:retrace-android:0.1.0")
+  ```
+  *（オフライン導入は [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) の `retrace-android-v0.1.0.aar` も利用可能）*
 
 ## クイックスタート
 

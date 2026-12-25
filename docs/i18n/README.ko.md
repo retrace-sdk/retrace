@@ -75,15 +75,17 @@ dependencies: [
 ]
 ```
 
-### Android — 공식 릴리스 AAR (API 21+, 16 KB ELF 정렬)
+### Android — Maven Central (1줄 설치 · API 21+, 16 KB ELF 정렬)
 
-**[GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)**에서 `retrace-android-v0.1.0.aar`를 내려받아(`gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`로 SLSA 서명 검증 가능) 앱 모듈에 추가하세요:
+앱 모듈의 `build.gradle.kts`에 한 줄만 추가하세요(`mavenCentral()` 기준):
 
 ```kotlin
 dependencies {
-    implementation(files("libs/retrace-android-v0.1.0.aar"))
+    implementation("io.github.retrace-sdk:retrace-android:0.1.0")
 }
 ```
+
+*(오프라인·망분리 환경은 **[GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)**에서 `retrace-android-v0.1.0.aar`를 직접 내려받아 `gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`로 SLSA 서명 검증 후 사용할 수 있습니다.)*
 
 ## 빠른 시작
 

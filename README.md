@@ -17,6 +17,7 @@
 
   <p>
     <img alt="Rust Core" src="https://img.shields.io/badge/Rust-retrace--core-orange?style=flat-square&logo=rust">
+    <a href="https://central.sonatype.com/artifact/io.github.retrace-sdk/retrace-android"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/io.github.retrace-sdk/retrace-android?style=flat-square&label=Maven%20Central&color=3DDC84&logo=android&logoColor=white"></a>
     <img alt="Android" src="https://img.shields.io/badge/Android-API%2021%2B%20(16KB%20ELF)-3DDC84?style=flat-square&logo=android&logoColor=white">
     <img alt="iOS" src="https://img.shields.io/badge/iOS-13%2B%20SwiftPM%20XCFramework-000000?style=flat-square&logo=apple">
     <img alt="Zero Network" src="https://img.shields.io/badge/Network-0%20Lines%20%2F%200%20Permissions-10B981?style=flat-square">
@@ -95,9 +96,20 @@ dependencies: [
 ]
 ```
 
-### Android — Release AAR (API 21+, 16 KB ELF, Zero `libc++_shared.so`)
+### Android — Maven Central (1 Line · API 21+, 16 KB ELF, Zero `libc++_shared.so`)
 
-Download `retrace-android-v0.1.0.aar` from **[GitHub Releases](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)** (optionally verify its SLSA Build Provenance via `gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`) and add to your module `build.gradle.kts`:
+Add the dependency to your module's `build.gradle.kts` (`mavenCentral()` enabled):
+
+```kotlin
+dependencies {
+    implementation("io.github.retrace-sdk:retrace-android:0.1.0")
+}
+```
+
+<details>
+<summary>Offline / air-gapped install via GitHub Releases AAR (with SLSA Build Provenance)</summary>
+
+Download `retrace-android-v0.1.0.aar` from **[GitHub Releases](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)** (optionally verify via `gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`) and reference it directly:
 
 ```kotlin
 dependencies {
@@ -105,7 +117,7 @@ dependencies {
 }
 ```
 
-*(Maven Central publication `io.retrace:retrace-android` is planned next.)*
+</details>
 
 ---
 
