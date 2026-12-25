@@ -40,7 +40,7 @@ dependencies {
 
 val retraceVersion = providers.gradleProperty("retraceVersion")
     .orElse(providers.environmentVariable("RETRACE_VERSION"))
-    .orElse("0.1.0")
+    .orElse("0.1.1")
     .get()
 
 mavenPublishing {

@@ -55,6 +55,10 @@ data class RetraceConfig(
     val recordTouches: Boolean = true,
     /** Install an UncaughtExceptionHandler hook that marks pending crash replays and flushes mmap. */
     val installCrashHandler: Boolean = true,
+    /** Container format automatically exported for `Retrace.install`'s `onCrashReplay` callback. */
+    val crashReplayFormat: ExportFormat = ExportFormat.MP4,
+    /** Max duration (ms) automatically exported for `Retrace.install`'s `onCrashReplay` callback. */
+    val crashReplayMaxDurationMs: Long = 30_000L,
 )
 
 /** Real-time telemetry emitted by Rust after each captured frame. */

@@ -5,17 +5,20 @@
       <stop offset="55%" stop-color="#0C1324"/>
       <stop offset="100%" stop-color="#060A12"/>
     </radialGradient>
-    <radialGradient id="coralGlow" cx="76%" cy="26%" r="32%">
+    <radialGradient id="coralGlow" cx="74%" cy="26%" r="34%">
       <stop offset="0%" stop-color="#FF4D4F" stop-opacity="0.32"/>
       <stop offset="100%" stop-color="#FF4D4F" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="cyanGlow" cx="26%" cy="76%" r="36%">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+    <radialGradient id="cyanGlow" cx="26%" cy="74%" r="38%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="ringGrad" x1="180" y1="180" x2="844" y2="844" gradientUnits="userSpaceOnUse">
+    <linearGradient id="ringGrad1" x1="200" y1="260" x2="620" y2="820" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="52%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <linearGradient id="ringGrad2" x1="560" y1="810" x2="820" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
       <stop offset="100%" stop-color="#FF4D4F"/>
     </linearGradient>
     <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
@@ -32,16 +35,17 @@
   <circle cx="512" cy="512" r="418" stroke="#1E293B" stroke-width="3" stroke-opacity="0.65"/>
 
   <g filter="url(#softShadow)">
-    <!-- Rotating 2-segment mmap ring buffer arc -->
-    <path d="M 512 204 A 308 308 0 1 1 239 656" stroke="url(#ringGrad)" stroke-width="64" stroke-linecap="round"/>
-    <!-- Directional rewind arrowhead -->
-    <path d="M 182 574 L 239 682 L 344 624" stroke="#38BDF8" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
-    <!-- Twin rewind chevrons -->
-    <path d="M 498 396 L 382 512 L 498 628" stroke="#F8FAFC" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M 644 396 L 528 512 L 644 628" stroke="#FF4D4F" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- 2-segment rotating mmap ring buffer (symmetric 30 deg gap on each side of 1:30 REC dot) -->
+    <!-- Segment 1: 285 deg CCW to 118 deg -->
+    <path d="M 591 218 A 304 304 0 0 0 369 780" stroke="url(#ringGrad1)" stroke-width="64" stroke-linecap="round"/>
+    <!-- Segment 2: 86 deg CCW to 345 deg -->
+    <path d="M 533 815 A 304 304 0 0 0 806 433" stroke="url(#ringGrad2)" stroke-width="64" stroke-linecap="round"/>
+    <!-- Optically centered twin rewind chevrons -->
+    <path d="M 492 396 L 376 512 L 492 628" stroke="#F8FAFC" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 638 396 L 522 512 L 638 628" stroke="#FF4D4F" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 
-  <!-- Live flight-recorder beacon -->
-  <circle cx="748" cy="276" r="68" fill="#FF4D4F" fill-opacity="0.20"/>
-  <circle cx="748" cy="276" r="42" fill="#FF4D4F"/>
+  <!-- Live flight-recorder REC beacon cleanly nestled inside the 1:30 ring gap -->
+  <circle cx="727" cy="297" r="72" fill="#FF4D4F" fill-opacity="0.22"/>
+  <circle cx="727" cy="297" r="44" fill="#FF4D4F"/>
 </svg>

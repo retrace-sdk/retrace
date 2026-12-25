@@ -33,9 +33,9 @@
 
 | Without Retrace | **With Retrace** |
 | :--- | :--- |
-| **CS receives**: *"Payment doesn't work, please fix."* | **User taps "Report Bug"** (or **"Send Crash Report"** on next launch). |
-| **Crashlytics shows**: `IllegalStateException` on line 142 — zero visual context. | **Retrace exports a 26 KB MP4** of the exact 30 seconds before the crash (credit card auto-redacted in RAM, every tap ripple visible). |
-| **Ops / PM / Devs spend 4 hours** asking the user what screen they were on and trying to reproduce it. | **Ops, PM, and Engineers watch the replay in 1 click** right inside **Email, Slack, Discord, or Jira** — and pinpoint the exact double-tap race condition in 30 seconds. |
+| **CS receives**: *"Payment doesn't work, please fix."* | **Zero user interaction needed on crash** — next time the app opens, Retrace silently exports a **26 KB MP4** of the exact 30s before the crash and auto-delivers it to `#crash-alerts` (Slack/Discord/Server/Sentry). *(For non-crash bugs, users can also tap "Report Bug" to send via Email/Share in 1 tap.)* |
+| **Crashlytics shows**: `IllegalStateException` on line 142 — zero visual context. | **Credit card is auto-redacted in native RAM** before pixels touch disk, with every tap ripple visible. |
+| **Ops / PM / Devs spend 4 hours** asking the user what screen they were on and trying to reproduce it. | **Ops, PM, and Engineers watch the replay in 1 click** right inside **Slack, Discord, Email, or Jira** — and pinpoint the exact double-tap race condition in 30 seconds. |
 
 ## Live Demo (Recorded by Retrace Itself)
 
@@ -51,20 +51,20 @@
 
 You do **not** need S3, Firebase Storage, or a paid session-replay backend to receive video bug reports. Pick the workflow that matches your team size:
 
-| Team / Use Case | How Reports Reach You | Storage Server Needed? | Integration |
-| :--- | :--- | :---: | :--- |
-| **Solo / Indie Developers** | **Built-in Email Report** (`Retrace.shareByEmail` / `RetraceDelivery.makeMailComposer`) — opens user's Gmail/Mail with the 26 KB `.mp4` + device info pre-attached | **None (0 infra)** | **1 line** (built-in) |
-| **CS / QA / Beta Testers** | **Built-in OS Share Sheet** (`Retrace.share` / `RetraceDelivery.presentShareSheet`) — drop video into Slack, Discord, KakaoTalk, Teams, or AirDrop | **None (0 infra)** | **1 line** (built-in) |
-| **Startups / Ops Teams** | **Auto-post to Discord or Slack channel** (`#crash-alerts`) on crash restart — Slack/Discord hosts the 26 KB MP4 inline for free | **None (channel-hosted)** | 5-line HTTP POST in host app |
-| **Enterprise / Existing Stack** | **Attach `replay.file` (`.mp4` / `.webp`)** to Jira, Linear, Zendesk, Sentry, Datadog, or your own S3 bucket | Existing tools | Pass `File` / `URL` |
+| Mode / Team | User Action Needed? | How Reports Reach Ops & Devs | Storage Server? | Integration |
+| :--- | :---: | :--- | :---: | :--- |
+| **Silent Auto Crash Report** *(Ops / Product Teams)* | **None (0 taps)** | Pass `onCrashReplay` to `Retrace.install` — auto-posts 26 KB MP4 on next launch to **Discord/Slack `#crash-alerts`**, Resend/SendGrid email API, or your server | **None** *(channel-hosted)* | **3 lines** (`onCrashReplay`) |
+| **Built-in Email Report** *(Solo / Indie Devs)* | 1 tap *(Send)* | `Retrace.shareByEmail` / `makeMailComposer` — opens Gmail/Apple Mail with 26 KB `.mp4` + device info pre-attached | **None (0 infra)** | **1 line** (built-in) |
+| **Built-in OS Share Sheet** *(CS / QA / Beta)* | 1 tap *(Share)* | `Retrace.share` / `presentShareSheet` — drop video straight into Slack, Discord, KakaoTalk, Teams, or AirDrop | **None (0 infra)** | **1 line** (built-in) |
+| **Enterprise / Existing Stack** | **None** or 1 tap | Attach `replay.file` (`.mp4` / `.webp`) to **Jira, Linear, Zendesk, Sentry, Datadog, or S3** | Existing tools | Pass `File` / `URL` |
 
 ```mermaid
 flowchart LR
-    U["User Hits Crash / Bug<br/>(App Always Recording Last 30s)"] --> R["retrace-core (Rust mmap Ring)<br/>0.88 ms · RAM PII Redaction · 0 MediaCodec"]
+    U["User Hits Crash or Bug<br/>(App Always Recording Last 30s)"] --> R["retrace-core (Rust mmap Ring)<br/>0.88 ms · RAM PII Redaction · 0 MediaCodec"]
     R --> E["Export Single File<br/>26 KB H.264 MP4 or 39 KB WebP"]
-    E -->|"1-Line Built-in (No Server)"| M["Email / OS Share Sheet<br/>(Gmail, Apple Mail, Slack, KakaoTalk)"]
-    E -->|"Auto Crash Alert (No S3)"| W["Slack / Discord Webhook<br/>(#crash-alerts inline playback)"]
-    E -->|"Existing Stack"| T["Jira / Linear / Zendesk / S3"]
+    E -->|"Silent Auto on Crash Restart (0 User Taps)"| W["Slack / Discord Webhook / Ops API<br/>(#crash-alerts inline playback · 0 S3)"]
+    E -->|"1-Tap User Report (0 Server)"| M["Built-in Email / OS Share Sheet<br/>(Gmail, Apple Mail, KakaoTalk, AirDrop)"]
+    E -->|"Existing Stack"| T["Jira / Linear / Zendesk / Sentry / S3"]
 ```
 
 ---
@@ -92,7 +92,7 @@ Add `https://github.com/retrace-sdk/retrace-ios` in Xcode (**File → Add Packag
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0"),
+    .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.1"),
 ]
 ```
 
@@ -102,18 +102,18 @@ Add the dependency to your module's `build.gradle.kts` (`mavenCentral()` enabled
 
 ```kotlin
 dependencies {
-    implementation("io.github.retrace-sdk:retrace-android:0.1.0")
+    implementation("io.github.retrace-sdk:retrace-android:0.1.1")
 }
 ```
 
 <details>
 <summary>Offline / air-gapped install via GitHub Releases AAR (with SLSA Build Provenance)</summary>
 
-Download `retrace-android-v0.1.0.aar` from **[GitHub Releases](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)** (optionally verify via `gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`) and reference it directly:
+Download `retrace-android-v0.1.1.aar` from **[GitHub Releases](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.1)** (optionally verify via `gh attestation verify retrace-android-v0.1.1.aar --owner retrace-sdk`) and reference it directly:
 
 ```kotlin
 dependencies {
-    implementation(files("libs/retrace-android-v0.1.0.aar"))
+    implementation(files("libs/retrace-android-v0.1.1.aar"))
 }
 ```
 
@@ -126,7 +126,8 @@ dependencies {
 ### Android (API 21+ · Kotlin / Jetpack Compose)
 
 ```kotlin
-// 1. Application.onCreate() — starts 0.88 ms mmap flight recorder (no INTERNET permission!)
+// 1. Application.onCreate() — starts 0.88 ms mmap recorder (0 INTERNET permissions!)
+//    Optional trailing lambda enables SILENT AUTO CRASH REPORTING (0 user taps!):
 Retrace.install(
     application = this,
     config = RetraceConfig(
@@ -134,7 +135,12 @@ Retrace.install(
         activeFps = 10,
         // Optional: maskAllText = true (GDPR/Fintech), respectFlagSecure = true
     )
-)
+) { crashReplay ->
+    // Runs automatically in background on next launch after a crash (before new frames overwrite the ring).
+    // Post the 26 KB MP4 to Discord/Slack webhook (0 S3!), Sentry, or your API.
+    // Throw to retry on next launch; return normally to auto-acknowledge.
+    uploadToOpsChannel(crashReplay.file)
+}
 
 // 2. Redact sensitive UI inside native RAM before pixels touch disk
 OutlinedTextField(
@@ -143,20 +149,13 @@ OutlinedTextField(
     modifier = Modifier.retraceMask() // passwords/emails in EditText are auto-masked
 )
 
-// 3a. Indie / Zero-Backend: Send 26 KB MP4 + device diagnostics straight via Email (1 line!)
+// 3. For non-crash user bug reports (zero backend): send 26 KB MP4 via Email or OS Share Sheet
 val replay = Retrace.exportMp4(context, maxDurationMs = 30_000L)
 Retrace.shareByEmail(
     context = context,
     recipients = listOf("bugs@yourapp.com"),
     replay = replay,
 )
-
-// 3b. Or after a crash restart, attach to Slack / Discord / Jira / Email
-if (Retrace.hasPendingCrashReplay(context)) {
-    val crashVideo = Retrace.exportMp4(context)
-    // Retrace.shareByEmail(...) or upload crashVideo.file to Slack/Discord/Jira
-    Retrace.acknowledgeCrashReplay(context)
-}
 ```
 
 ### iOS (iOS 13+ · Swift / SwiftUI / UIKit)
@@ -165,15 +164,18 @@ if (Retrace.hasPendingCrashReplay(context)) {
 import Retrace
 import SwiftUI
 
-// 1. App.init() or AppDelegate.didFinishLaunchingWithOptions
-try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10))
+// 1. App.init() or AppDelegate — SILENT AUTO CRASH REPORTING (0 user taps!)
+try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10)) { crashReplay in
+    // Auto-runs in background after a crash; auto-acknowledges on success, retries if thrown.
+    try await uploadToOpsChannel(crashReplay.fileURL)
+}
 
 // 2. Redact sensitive SwiftUI or UIKit views (secure text inputs are auto-masked)
 TextField("Card Number", text: $cardNumber)
     .retraceMask()
 // Optional Strict Privacy Mode: RetraceConfig(maskAllText: true) + .retraceUnmask()
 
-// 3. Export 26 KB MP4 and deliver via Apple Mail or iOS Share Sheet (0 backend required!)
+// 3. For non-crash user bug reports (0 backend): deliver via Apple Mail or iOS Share Sheet
 let replay = try await Retrace.exportMp4(maxDurationMs: 30_000)
 if let mailVC = RetraceDelivery.makeMailComposer(to: ["bugs@yourapp.com"], replay: replay) {
     viewController.present(mailVC, animated: true)

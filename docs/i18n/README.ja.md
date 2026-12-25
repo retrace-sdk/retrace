@@ -36,40 +36,45 @@
 
 ## 動画レポートの受け取り方（ストレージサーバー不要）
 
-| チーム規模 / 用途 | 受け取りルート | ストレージ必要？ | 導入 |
-| :--- | :--- | :---: | :--- |
-| **個人・小規模開発者** | **内蔵メール報告** (`Retrace.shareByEmail` / `RetraceDelivery.makeMailComposer`) — 26 KB MP4 と端末情報を自動添付 | **不要 (0 インフラ)** | **1 行** |
-| **CS / QA / ベータテスト** | **内蔵 OS 共有シート** (`Retrace.share` / `presentShareSheet`) — Slack・Discord・AirDrop へ即共有 | **不要 (0 インフラ)** | **1 行** |
-| **スタートアップ / 運用チーム** | **Slack / Discord Webhook** — `#crash-alerts` チャンネルで無料インライン再生 | **不要 (チャンネル保存)** | 5 行 POST |
-| **エンタープライズ** | **Jira / Linear / Zendesk / Sentry / S3** へ添付 | 既存ツール | `File` / `URL` |
+| モード / 規模 | ユーザー操作 | 受け取りルート | ストレージ必要？ | 導入 |
+| :--- | :---: | :--- | :---: | :--- |
+| **クラッシュ自動報告** *(運用・開発チーム)* | **不要 (完全自動)** | `Retrace.install` の `onCrashReplay` で再起動時に **Slack / Discord `#crash-alerts`** や自社サーバーへ自動送信 | **不要 (チャンネル保存)** | **3 行** |
+| **内蔵メール報告** *(個人・小規模)* | 1 タップ | `Retrace.shareByEmail` / `makeMailComposer` — 26 KB MP4 と端末情報を自動添付 | **不要 (0 インフラ)** | **1 行** |
+| **内蔵 OS 共有シート** *(CS / QA)* | 1 タップ | `Retrace.share` / `presentShareSheet` — Slack・Discord・AirDrop へ即共有 | **不要 (0 インフラ)** | **1 行** |
+| **エンタープライズ** | **不要** / 1 タップ | **Jira / Linear / Zendesk / Sentry / S3** へ添付 | 既存ツール | `File` / `URL` |
 
 ## インストール
 
 - **iOS (Swift Package Manager)**:
   ```swift
-  .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0")
+  .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.1")
   ```
 - **Android (Maven Central · API 21+)**:
   ```kotlin
-  implementation("io.github.retrace-sdk:retrace-android:0.1.0")
+  implementation("io.github.retrace-sdk:retrace-android:0.1.1")
   ```
-  *（オフライン導入は [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) の `retrace-android-v0.1.0.aar` も利用可能）*
+  *（オフライン導入は [GitHub Releases (v0.1.1)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.1) の `retrace-android-v0.1.1.aar` も利用可能）*
 
 ## クイックスタート
 
 ### Android (API 21+ · Kotlin / Compose)
 ```kotlin
-Retrace.install(this, RetraceConfig(idleFps = 2, activeFps = 10))
+// クラッシュ後はユーザー操作ゼロで直前 30 秒 MP4 を自動送信
+Retrace.install(this, RetraceConfig(idleFps = 2, activeFps = 10)) { crashReplay ->
+    uploadToOpsChannel(crashReplay.file)
+}
 OutlinedTextField(value = card, onValueChange = { card = it }, modifier = Modifier.retraceMask())
 
-// サーバー不要で 26 KB MP4 + 端末情報をメール送信
+// 一般バグ報告（サーバー不要）：26 KB MP4 + 端末情報をメール送信
 val replay = Retrace.exportMp4(context)
 Retrace.shareByEmail(context, recipients = listOf("bugs@yourapp.com"), replay = replay)
 ```
 
 ### iOS (iOS 13+ · Swift / SwiftUI)
 ```swift
-try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10))
+try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10)) { crashReplay in
+    try await uploadToOpsChannel(crashReplay.fileURL)
+}
 TextField("Card Number", text: $card).retraceMask()
 
 let replay = try await Retrace.exportMp4()

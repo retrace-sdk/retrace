@@ -1021,4 +1021,27 @@ mod tests {
         // Victim file must remain completely untouched
         assert_eq!(fs::read(&victim).unwrap(), b"sensitive");
     }
+
+    #[test]
+    fn reopening_empty_segment_preserves_prior_crash_history() {
+        let dir = tempdir().unwrap();
+        let mut rec = RetraceRecorder::open(RecorderConfig::new(dir.path())).unwrap();
+        let w = 360u32;
+        let h = 640u32;
+        for i in 0..3u32 {
+            let rgba = make_synthetic_ui_rgba(w, h, i);
+            rec.push_frame_rgba(&rgba, w, h, w * 4, 1_000 + (i as u64) * 300, &[])
+                .unwrap();
+        }
+        drop(rec);
+
+        // Simulate multiple rapid restarts (e.g., crash loop / offline retry) without new frames
+        for _ in 0..3 {
+            let reopened = RetraceRecorder::open(RecorderConfig::new(dir.path())).unwrap();
+            let insp = inspect_directory(dir.path()).unwrap();
+            assert_eq!(insp.keyframe_count, 1);
+            assert_eq!(insp.total_records, 3);
+            drop(reopened);
+        }
+    }
 }

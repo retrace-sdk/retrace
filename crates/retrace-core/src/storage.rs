@@ -55,6 +55,7 @@ impl RingStorage {
         // Inspect existing segments so we continue monotonically after restart/crash.
         let mut best_idx = 0usize;
         let mut best_gen = 0u64;
+        let mut best_is_empty = true;
         let mut highest_seq = 0u64;
 
         for (idx, name) in SEG_NAMES.iter().enumerate() {
@@ -66,13 +67,22 @@ impl RingStorage {
                 if gen_id > best_gen {
                     best_gen = gen_id;
                     best_idx = idx;
+                    best_is_empty = recs.is_empty();
                 }
             }
         }
 
-        // Start a fresh active segment on open (keeping the previous segment untouched so
-        // pre-crash history survives until rotated!).
-        let active_idx = if best_gen == 0 { 0 } else { 1 - best_idx };
+        // Start a fresh active segment on open, keeping the previous non-empty segment
+        // untouched so pre-crash history survives across restarts. If the newest segment
+        // is already empty (e.g. rapid restart / crash loop before any frame was written),
+        // reuse that empty slot rather than overwriting the older segment with history.
+        let active_idx = if best_gen == 0 {
+            0
+        } else if best_is_empty {
+            best_idx
+        } else {
+            1 - best_idx
+        };
         let generation = best_gen + 1;
         let seg_path = dir.join(SEG_NAMES[active_idx]);
         let mmap = init_segment(&seg_path, segment_size, generation)?;

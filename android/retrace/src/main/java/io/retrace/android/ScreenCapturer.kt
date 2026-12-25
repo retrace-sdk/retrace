@@ -324,7 +324,7 @@ internal class ScreenCapturer(
         if (window != null && cb != null && cb !is TouchInterceptor) {
             window.callback = TouchInterceptor(window, cb) { x, y, ts, kind ->
                 triggerBoost(ts)
-                if (config.recordTouches) {
+                if (config.recordTouches && !paused.get()) {
                     workerHandler.post {
                         val h = nativeHandleProvider()
                         if (h != 0L) {

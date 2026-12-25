@@ -36,40 +36,45 @@
 
 ## 视频报告传到哪里？（无需自建存储服务器）
 
-| 团队阶段 / 场景 | 接收方式 | 需要存储服务器？ | 接入成本 |
-| :--- | :--- | :---: | :--- |
-| **独立 / 中小开发者** | **内置邮件报告** (`Retrace.shareByEmail` / `RetraceDelivery.makeMailComposer`) — 自动附带 26 KB MP4 与设备信息直达邮箱 | **不需要 (0 运维)** | **1 行代码** |
-| **客服 / QA / 内测用户** | **内置系统分享面板** (`Retrace.share` / `presentShareSheet`) — 一键分享至 Slack、Discord、微信/飞书、AirDrop | **不需要 (0 运维)** | **1 行代码** |
-| **创业 / 研发团队** | **Slack / Discord Webhook** — 崩溃重启后自动推送到 `#crash-alerts` 频道内直接播放 | **不需要 (频道托管)** | 宿主 5 行 POST |
-| **企业现有体系** | 附加到 **Jira / Linear / Zendesk / Sentry / S3** | 复用现有工具 | 传入 `File` / `URL` |
+| 模式 / 团队规模 | 用户操作 | 接收方式 | 需要存储服务器？ | 接入成本 |
+| :--- | :---: | :--- | :---: | :--- |
+| **崩溃无感自动上报** *(运维 / 研发)* | **无需操作 (全自动)** | 在 `Retrace.install` 传入 `onCrashReplay` — 重启时后台自动推送 26 KB MP4 至 **Slack / Discord `#crash-alerts`** 或自有接口 | **不需要 (频道托管)** | **3 行代码** |
+| **内置邮件报告** *(独立开发者)* | 1 次点击 | `Retrace.shareByEmail` / `makeMailComposer` — 自动附带 26 KB MP4 与设备信息直达邮箱 | **不需要 (0 运维)** | **1 行代码** |
+| **内置系统分享面板** *(客服 / QA)* | 1 次点击 | `Retrace.share` / `presentShareSheet` — 一键分享至 Slack、Discord、微信/飞书、AirDrop | **不需要 (0 运维)** | **1 行代码** |
+| **企业现有体系** | **无需操作** / 1 次点击 | 附加到 **Jira / Linear / Zendesk / Sentry / S3** | 复用现有工具 | 传入 `File` / `URL` |
 
 ## 安装
 
 - **iOS (Swift Package Manager)**：
   ```swift
-  .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0")
+  .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.1")
   ```
 - **Android (Maven Central · API 21+)**：
   ```kotlin
-  implementation("io.github.retrace-sdk:retrace-android:0.1.0")
+  implementation("io.github.retrace-sdk:retrace-android:0.1.1")
   ```
-  *（离线环境也可从 [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) 下载 `retrace-android-v0.1.0.aar`）*
+  *（离线环境也可从 [GitHub Releases (v0.1.1)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.1) 下载 `retrace-android-v0.1.1.aar`）*
 
 ## 快速上手
 
-### Android (API 21+ · Kotlin / Jetpack Compose)
+### Android (API 21+ · Kotlin / Compose)
 ```kotlin
-Retrace.install(this, RetraceConfig(idleFps = 2, activeFps = 10))
+// 崩溃重启后后台自动导出前 30 秒 MP4 并上报（无需用户操作）
+Retrace.install(this, RetraceConfig(idleFps = 2, activeFps = 10)) { crashReplay ->
+    uploadToOpsChannel(crashReplay.file)
+}
 OutlinedTextField(value = card, onValueChange = { card = it }, modifier = Modifier.retraceMask())
 
-// 零后端：1 行代码通过邮件附带 26 KB MP4 与设备信息发送给开发者
+// 普通 Bug 反馈（零后端）：1 行代码通过邮件发送 26 KB MP4 与设备信息
 val replay = Retrace.exportMp4(context)
 Retrace.shareByEmail(context, recipients = listOf("bugs@yourapp.com"), replay = replay)
 ```
 
 ### iOS (iOS 13+ · Swift / SwiftUI)
 ```swift
-try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10))
+try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10)) { crashReplay in
+    try await uploadToOpsChannel(crashReplay.fileURL)
+}
 TextField("Card Number", text: $card).retraceMask()
 
 let replay = try await Retrace.exportMp4()

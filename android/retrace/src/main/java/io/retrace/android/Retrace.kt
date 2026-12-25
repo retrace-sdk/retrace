@@ -2,10 +2,14 @@ package io.retrace.android
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -20,10 +24,13 @@ import java.util.concurrent.atomic.AtomicLong
 object Retrace {
     private const val DIR_NAME = "retrace_ring"
     private const val CRASH_MARKER = ".crash_pending"
+    private const val PENDING_CRASH_PREFIX = "pending_crash_replay"
+    private const val PENDING_CRASH_META = "pending_crash_replay.meta"
 
     private val nativeHandle = AtomicLong(0L)
     private var capturer: ScreenCapturer? = null
     private var installedApp: Application? = null
+    private var crashReplayJob: Job? = null
 
     private val _lastMetrics = MutableStateFlow<FrameMetrics?>(null)
     val lastMetrics: StateFlow<FrameMetrics?> = _lastMetrics.asStateFlow()
@@ -36,11 +43,23 @@ object Retrace {
     /**
      * Installs Retrace for the Application. Call once from `Application.onCreate()`.
      *
-     * Note: If the previous run ended in a crash, call [hasPendingCrashReplay] and
-     * [exportReplay] BEFORE clearing so you can upload/attach the pre-crash video!
+     * Pass an optional [onCrashReplay] suspending callback to enable **zero-user-interaction,
+     * automatic crash reporting**: whenever the previous session ended in a crash, Retrace exports
+     * the exact pre-crash frames in the background (before new-session frames overwrite the ring)
+     * and invokes [onCrashReplay] with the exported MP4/WebP.
+     *
+     * - Return normally from [onCrashReplay] to automatically acknowledge and clear the crash marker.
+     * - Throw from [onCrashReplay] (e.g., network offline / 5xx) to keep the crash marker pending
+     *   for retry; exceptions are caught and never crash the host app.
+     * - Retrace itself contains zero networking code: use your app's own HTTP client (OkHttp,
+     *   Slack/Discord webhook, S3, Sentry, etc.) inside [onCrashReplay].
      */
     @Synchronized
-    fun install(application: Application, config: RetraceConfig = RetraceConfig()) {
+    fun install(
+        application: Application,
+        config: RetraceConfig = RetraceConfig(),
+        onCrashReplay: (suspend (ExportResult) -> Unit)? = null,
+    ) {
         if (nativeHandle.get() != 0L) return
 
         val dir = storageDir(application).apply { mkdirs() }
@@ -78,8 +97,63 @@ object Retrace {
             nativeHandleProvider = { nativeHandle.get() },
             onMetrics = { _lastMetrics.value = it },
         )
+        val stagedReplay = if (detectedCrashOnStartup && onCrashReplay != null) {
+            loadStagedCrashReplay(dir, config.crashReplayFormat)
+        } else {
+            null
+        }
+        val shouldAutoExportCrash = detectedCrashOnStartup && onCrashReplay != null
+        if (shouldAutoExportCrash && stagedReplay == null) {
+            // Pause frame writes until the pre-crash ring is exported (~140ms) while still
+            // registering ActivityLifecycleCallbacks immediately so the launch Activity is tracked.
+            cap.pause()
+        }
         cap.start(application)
         capturer = cap
+
+        if (detectedCrashOnStartup && onCrashReplay != null) {
+            crashReplayJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                val exported: ExportResult? = if (stagedReplay != null) {
+                    stagedReplay
+                } else {
+                    try {
+                        val insp = inspect(application)
+                        if (insp.keyframeCount > 0) {
+                            val stagedFile = File(dir, "$PENDING_CRASH_PREFIX.${config.crashReplayFormat.fileExtension}")
+                            val result = exportReplay(
+                                context = application,
+                                outputFile = stagedFile,
+                                maxDurationMs = config.crashReplayMaxDurationMs,
+                                renderTouches = config.recordTouches,
+                                format = config.crashReplayFormat,
+                            )
+                            saveStagedCrashMeta(dir, result)
+                            result
+                        } else {
+                            acknowledgeCrashReplay(application)
+                            null
+                        }
+                    } catch (_: Throwable) {
+                        acknowledgeCrashReplay(application)
+                        null
+                    } finally {
+                        if (nativeHandle.get() == handle) {
+                            cap.resume()
+                        }
+                    }
+                }
+
+                if (exported != null && nativeHandle.get() == handle) {
+                    try {
+                        onCrashReplay(exported)
+                        acknowledgeCrashReplay(application)
+                    } catch (_: Throwable) {
+                        // Host callback failed (e.g., offline / 5xx): keep staged MP4 & marker
+                        // intact so the exact original pre-crash video retries on next launch.
+                    }
+                }
+            }
+        }
     }
 
     /** Returns `true` if the previous session crashed and left surviving mmap frames on disk. */
@@ -88,10 +162,54 @@ object Retrace {
         return File(storageDir(context), CRASH_MARKER).exists()
     }
 
-    /** Clears the crash marker after you have exported or handled the crash replay. */
+    /** Clears the crash marker and any staged crash replay after handling. */
     fun acknowledgeCrashReplay(context: Context) {
         detectedCrashOnStartup = false
-        File(storageDir(context), CRASH_MARKER).delete()
+        val dir = storageDir(context)
+        File(dir, CRASH_MARKER).delete()
+        File(dir, PENDING_CRASH_META).delete()
+        ExportFormat.entries.forEach { fmt ->
+            File(dir, "$PENDING_CRASH_PREFIX.${fmt.fileExtension}").delete()
+        }
+    }
+
+    private fun saveStagedCrashMeta(dir: File, result: ExportResult) {
+        try {
+            File(dir, PENDING_CRASH_META).writeText(
+                listOf(
+                    result.frameCount,
+                    result.touchCount,
+                    result.durationMs,
+                    result.width,
+                    result.height,
+                    result.outputBytes,
+                    result.encodeElapsedMs,
+                ).joinToString(",")
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadStagedCrashReplay(dir: File, format: ExportFormat): ExportResult? {
+        val videoFile = File(dir, "$PENDING_CRASH_PREFIX.${format.fileExtension}")
+        val metaFile = File(dir, PENDING_CRASH_META)
+        if (!videoFile.isFile || videoFile.length() == 0L || !metaFile.isFile) return null
+        return try {
+            val parts = metaFile.readText().trim().split(",")
+            if (parts.size < 7) return null
+            ExportResult(
+                file = videoFile,
+                frameCount = parts[0].toInt(),
+                touchCount = parts[1].toInt(),
+                durationMs = parts[2].toLong(),
+                width = parts[3].toInt(),
+                height = parts[4].toInt(),
+                outputBytes = parts[5].toLong(),
+                encodeElapsedMs = parts[6].toLong(),
+            )
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun pause() {
@@ -247,6 +365,8 @@ object Retrace {
 
     @Synchronized
     fun shutdown() {
+        crashReplayJob?.cancel()
+        crashReplayJob = null
         installedApp?.let { app -> capturer?.stop(app) }
         capturer = null
         installedApp = null
