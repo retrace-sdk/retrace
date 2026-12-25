@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/retrace-core",
     "crates/retrace-jni",
+    "crates/retrace-ffi",
     "crates/retrace-cli",
 ]
 

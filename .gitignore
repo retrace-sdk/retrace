@@ -12,7 +12,13 @@ android/retrace/src/main/jniLibs/
 *.aab
 *.aar
 
+# iOS / SwiftPM generated artifacts
+ios/.build/
+ios/.swiftpm/
+ios/Frameworks/
+
 # Generated demos / OS files
 demo_bench.webp
+demo_bench.mp4
 .DS_Store
 .idea/

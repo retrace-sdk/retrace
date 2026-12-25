@@ -1,0 +1,4 @@
+module CRetraceFFI {
+    header "retrace_ffi.h"
+    export *
+}
