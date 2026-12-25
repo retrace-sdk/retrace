@@ -10,6 +10,7 @@ Thank you for your interest in contributing to **Retrace**! Questions and PRs ar
 - `crates/retrace-cli`: Desktop/CI inspect, export, and benchmark CLI.
 - `android/`: `:retrace` library (`.aar`) and `:sample` Jetpack Compose demo app.
 - `ios/`: Swift Package (`Package.swift`), SwiftUI/UIKit SDK, and XCTest suite.
+- `scripts/`: Native build scripts and SwiftPM release sync (`sync-retrace-ios.sh`; see [docs/RELEASING.md](docs/RELEASING.md)).
 
 ## Local Verification Checklist
 
