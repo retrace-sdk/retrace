@@ -46,6 +46,14 @@ public final class RetraceMaskRegistry: @unchecked Sendable {
 }
 
 #if canImport(SwiftUI)
+private struct RetraceMaskFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .null
+
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        value = nextValue()
+    }
+}
+
 private struct RetraceMaskModifier: ViewModifier {
     let enabled: Bool
     @State private var id = UUID()
@@ -54,39 +62,22 @@ private struct RetraceMaskModifier: ViewModifier {
         content
             .background(
                 GeometryReader { proxy in
-                    Color.clear
-                        .onAppear {
-                            if enabled {
-                                RetraceMaskRegistry.shared.update(
-                                    id: id,
-                                    globalRect: proxy.frame(in: .global)
-                                )
-                            } else {
-                                RetraceMaskRegistry.shared.remove(id: id)
-                            }
-                        }
-                        .onChange(of: proxy.frame(in: .global)) { newRect in
-                            if enabled {
-                                RetraceMaskRegistry.shared.update(id: id, globalRect: newRect)
-                            } else {
-                                RetraceMaskRegistry.shared.remove(id: id)
-                            }
-                        }
-                        .onChange(of: enabled) { isEnabled in
-                            if isEnabled {
-                                RetraceMaskRegistry.shared.update(
-                                    id: id,
-                                    globalRect: proxy.frame(in: .global)
-                                )
-                            } else {
-                                RetraceMaskRegistry.shared.remove(id: id)
-                            }
-                        }
-                        .onDisappear {
-                            RetraceMaskRegistry.shared.remove(id: id)
-                        }
+                    Color.clear.preference(
+                        key: RetraceMaskFrameKey.self,
+                        value: enabled ? proxy.frame(in: .global) : .null
+                    )
                 }
             )
+            .onPreferenceChange(RetraceMaskFrameKey.self) { rect in
+                if enabled && !rect.isNull && rect.width > 0 && rect.height > 0 {
+                    RetraceMaskRegistry.shared.update(id: id, globalRect: rect)
+                } else {
+                    RetraceMaskRegistry.shared.remove(id: id)
+                }
+            }
+            .onDisappear {
+                RetraceMaskRegistry.shared.remove(id: id)
+            }
     }
 }
 

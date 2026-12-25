@@ -73,15 +73,15 @@ jobs:
       - name: Run Swift Package unit tests
         working-directory: ios
         run: swift test
-      - name: Verify Swift 6 strict concurrency on iOS Device & Simulator SDKs
+      - name: Verify Swift 6 strict concurrency on iOS 13+ Device & Simulator SDKs
         run: |
           IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
           swiftc -typecheck -strict-concurrency=complete -parse-as-library -module-name Retrace \
-            -sdk "$IOS_SDK" -target arm64-apple-ios15.0 \
+            -sdk "$IOS_SDK" -target arm64-apple-ios13.0 \
             -I ios/Frameworks/RetraceFFI.xcframework/ios-arm64/Headers \
             ios/Sources/Retrace/*.swift
           swiftc -typecheck -strict-concurrency=complete -parse-as-library -module-name Retrace \
-            -sdk "$SIM_SDK" -target arm64-apple-ios15.0-simulator \
+            -sdk "$SIM_SDK" -target arm64-apple-ios13.0-simulator \
             -I ios/Frameworks/RetraceFFI.xcframework/ios-arm64_x86_64-simulator/Headers \
             ios/Sources/Retrace/*.swift

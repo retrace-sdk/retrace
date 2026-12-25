@@ -97,11 +97,16 @@ final class RetraceCapturer {
     func start() {
         guard displayLink == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(onTick))
-        link.preferredFrameRateRange = CAFrameRateRange(
-            minimum: Float(max(1, config.idleFps)),
-            maximum: Float(max(config.idleFps, config.activeFps)),
-            preferred: Float(max(config.idleFps, config.activeFps))
-        )
+        let maxFps = max(config.idleFps, config.activeFps)
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: Float(max(1, config.idleFps)),
+                maximum: Float(maxFps),
+                preferred: Float(maxFps)
+            )
+        } else {
+            link.preferredFramesPerSecond = max(1, maxFps)
+        }
         link.add(to: .main, forMode: .common)
         displayLink = link
     }

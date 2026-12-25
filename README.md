@@ -17,8 +17,8 @@
 
   <p>
     <img alt="Rust Core" src="https://img.shields.io/badge/Rust-retrace--core-orange?style=flat-square&logo=rust">
-    <img alt="Android" src="https://img.shields.io/badge/Android-API%2024%2B%20(16KB%20ELF)-3DDC84?style=flat-square&logo=android&logoColor=white">
-    <img alt="iOS" src="https://img.shields.io/badge/iOS-15%2B%20SwiftPM%20XCFramework-000000?style=flat-square&logo=apple">
+    <img alt="Android" src="https://img.shields.io/badge/Android-API%2021%2B%20(16KB%20ELF)-3DDC84?style=flat-square&logo=android&logoColor=white">
+    <img alt="iOS" src="https://img.shields.io/badge/iOS-13%2B%20SwiftPM%20XCFramework-000000?style=flat-square&logo=apple">
     <img alt="License" src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue?style=flat-square">
   </p>
 </div>
@@ -155,7 +155,7 @@ retrace/
 │   ├── retrace/           # Android Library (:retrace AAR)
 │   └── sample/            # Jetpack Compose demo app (:sample APK)
 ├── ios/
-│   ├── Package.swift      # Swift Package Manager manifest (iOS 15+ / macOS 13+)
+│   ├── Package.swift      # Swift Package Manager manifest (iOS 13+ / macOS 13+)
 │   ├── Sources/Retrace/   # SwiftUI + UIKit SDK, adaptive capturer, touch & mask collector
 │   └── Tests/RetraceTests/# End-to-end Swift → C-FFI → Rust tests
 ├── scripts/
