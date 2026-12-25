@@ -1,0 +1,1 @@
+-keep class io.retrace.android.RetraceNative { *; }

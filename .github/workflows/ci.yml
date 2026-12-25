@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo run --release -p retrace-cli -- bench --frames 30 --out /tmp/bench.webp
+
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Android native libraries
+        run: ./scripts/build-android-libs.sh
+      - name: Build Android library & sample APK
+        working-directory: android
+        run: ./gradlew :retrace:assembleRelease :sample:assembleDebug
