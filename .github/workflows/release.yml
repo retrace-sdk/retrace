@@ -29,7 +29,6 @@ jobs:
       - working-directory: android
         run: ./gradlew :retrace:assembleRelease :sample:assembleDebug
       - name: Publish to Maven Central (when secrets are configured)
-        if: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.SIGNING_KEY != '' }}
         working-directory: android
         env:
           RETRACE_VERSION: ${{ github.ref_name }}
@@ -38,6 +37,10 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
         run: |
+          if [ -z "$ORG_GRADLE_PROJECT_mavenCentralUsername" ] || [ -z "$ORG_GRADLE_PROJECT_signingInMemoryKey" ]; then
+            echo "Maven Central secrets not configured; skipping publish."
+            exit 0
+          fi
           CLEAN_VER="${RETRACE_VERSION#v}"
           ./gradlew :retrace:publishToMavenCentral -PretraceVersion="$CLEAN_VER" --no-configuration-cache
       - name: Stage Android release artifacts
