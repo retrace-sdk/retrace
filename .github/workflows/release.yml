@@ -68,7 +68,7 @@ jobs:
           path: artifacts
           merge-multiple: true
       - name: Generate SLSA Build Provenance Attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             artifacts/*.aar
