@@ -73,6 +73,10 @@ public struct RetraceConfig: Sendable, Equatable {
     public var maskPaddingPt: Double
     /// Automatically redact secure text fields (`isSecureTextEntry`, passwords, credit cards, emails).
     public var maskPasswordsAutomatically: Bool
+    /// Optional Strict Privacy Mode (GDPR / Fintech / Healthcare): when `true`, automatically
+    /// redacts all `UILabel`, `UITextField`, `UITextView`, and web views unless explicitly
+    /// whitelisted with `UIView.retraceUnmasked = true` or SwiftUI `.retraceUnmask()`.
+    public var maskAllText: Bool
     /// Record touch coordinates so exported replays show user tap ripples.
     public var recordTouches: Bool
     /// Install an `NSSetUncaughtExceptionHandler` hook that marks pending crash replays and flushes mmap.
@@ -91,6 +95,7 @@ public struct RetraceConfig: Sendable, Equatable {
         maskStyle: MaskStyle = .solid,
         maskPaddingPt: Double = 4.0,
         maskPasswordsAutomatically: Bool = true,
+        maskAllText: Bool = false,
         recordTouches: Bool = true,
         installCrashHandler: Bool = true,
         storageDirectory: URL? = nil
@@ -105,6 +110,7 @@ public struct RetraceConfig: Sendable, Equatable {
         self.maskStyle = maskStyle
         self.maskPaddingPt = maskPaddingPt
         self.maskPasswordsAutomatically = maskPasswordsAutomatically
+        self.maskAllText = maskAllText
         self.recordTouches = recordTouches
         self.installCrashHandler = installCrashHandler
         self.storageDirectory = storageDirectory

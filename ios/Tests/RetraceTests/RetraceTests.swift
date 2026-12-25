@@ -149,12 +149,18 @@ final class RetraceTests: XCTestCase {
         Retrace.acknowledgeCrashReplay()
         XCTAssertFalse(Retrace.hasPendingCrashReplay())
 
-        // Mask registry sanity check
+        // Mask & unmask registry sanity check
         let id = UUID()
         RetraceMaskRegistry.shared.update(id: id, globalRect: CGRect(x: 10, y: 20, width: 100, height: 40))
         XCTAssertEqual(RetraceMaskRegistry.shared.currentRects().count, 1)
         RetraceMaskRegistry.shared.remove(id: id)
         XCTAssertTrue(RetraceMaskRegistry.shared.currentRects().isEmpty)
+
+        let unmaskId = UUID()
+        RetraceMaskRegistry.shared.updateUnmask(id: unmaskId, globalRect: CGRect(x: 12, y: 24, width: 80, height: 30))
+        XCTAssertEqual(RetraceMaskRegistry.shared.currentUnmaskRects().count, 1)
+        RetraceMaskRegistry.shared.removeUnmask(id: unmaskId)
+        XCTAssertTrue(RetraceMaskRegistry.shared.currentUnmaskRects().isEmpty)
 
         // Verify reinstall cycle does not leak or chain exception handlers recursively (P0-2)
         Retrace.shutdown()

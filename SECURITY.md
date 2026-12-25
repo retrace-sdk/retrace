@@ -20,8 +20,9 @@ Security and user privacy are foundational to **Retrace**. Because Retrace captu
 - It never uses `MediaProjection`, `AccessibilityService`, or system-wide `ReplayKit` broadcasts, and cannot capture other applications, the OS lock screen, or background activity.
 - On Android, teams can optionally enable `RetraceConfig(respectFlagSecure = true)` to skip capture completely on windows flagged with `WindowManager.LayoutParams.FLAG_SECURE` (banking, PIN keypads, DRM). By default (`respectFlagSecure = false`), Retrace still applies in-RAM PII masking while allowing apps that set `FLAG_SECURE` against external screenshot tools to record in-app crash replays.
 
-### 3. In-RAM PII Redaction & Fail-Closed Design
+### 3. In-RAM PII Redaction, Strict Privacy Mode & Fail-Closed Design
 - Sensitive regions (`Modifier.retraceMask()`, `View.setRetraceMasked(true)`, SwiftUI `.retraceMask()`, `UIView.retraceMasked`, and password/email/credit-card/OTP inputs) are overwritten **inside native Rust RAM** before pixels ever touch `mmap` storage.
+- Teams in regulated domains (Fintech, Healthcare, GDPR) can optionally enable **Strict Privacy Mode** (`RetraceConfig(maskAllText = true)` on Android / `RetraceConfig(maskAllText: true)` on iOS) to automatically mask all text & web views by default and selectively whitelist safe labels with `Modifier.retraceUnmask()` / `View.setRetraceUnmasked(true)` / SwiftUI `.retraceUnmask()` / `UIView.retraceUnmasked = true`.
 - Malformed PII mask inputs (null mask pointers with non-zero count, `NaN`/`Inf`, or negative dimensions) **fail closed** by rejecting the frame instead of silently recording unredacted pixels.
 
 ### 4. Untrusted Replay File Hardening (`retrace-core` / `retrace-cli`)

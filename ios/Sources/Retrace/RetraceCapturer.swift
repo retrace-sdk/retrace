@@ -161,6 +161,7 @@ final class RetraceCapturer {
             in: window,
             paddingPt: CGFloat(config.maskPaddingPt),
             autoMaskPasswords: config.maskPasswordsAutomatically,
+            maskAllText: config.maskAllText,
             outMasks: &maskBuffer
         )
 

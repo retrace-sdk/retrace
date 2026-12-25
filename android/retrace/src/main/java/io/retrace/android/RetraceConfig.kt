@@ -37,6 +37,14 @@ data class RetraceConfig(
     /** Automatically redact password/email EditText fields. */
     val maskPasswordsAutomatically: Boolean = true,
     /**
+     * Optional Strict Privacy Mode (GDPR / Fintech / Healthcare): when `true`, automatically
+     * redacts all Android `TextView`, `EditText`, and `WebView` widgets unless explicitly
+     * whitelisted with `View.setRetraceUnmasked(true)` or `Modifier.retraceUnmask()`.
+     * Note: Jetpack Compose `Text` nodes are canvas-drawn and should still use `Modifier.retraceMask()`
+     * on sensitive screens/containers.
+     */
+    val maskAllText: Boolean = false,
+    /**
      * Optional strict privacy mode: when `true`, skips capture completely on windows flagged with
      * `WindowManager.LayoutParams.FLAG_SECURE` (e.g., PIN keypads, DRM).
      * When `false` (default), Retrace falls back to in-process view rendering on `FLAG_SECURE`

@@ -4,7 +4,9 @@ import android.graphics.RectF
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.EditText
+import android.widget.TextView
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -36,9 +38,40 @@ fun Modifier.retraceMask(): Modifier = composed {
     }
 }
 
+/**
+ * Explicitly whitelists a Jetpack Compose element (and any Android Views hosted inside its bounds)
+ * from automatic redaction when `RetraceConfig(maskAllText = true)` is enabled.
+ */
+fun Modifier.retraceUnmask(): Modifier = composed {
+    val token = remember { Any() }
+    DisposableEffect(token) {
+        onDispose { MaskRegistry.unregisterUnmask(token) }
+    }
+    this.onGloballyPositioned { coords ->
+        if (coords.isAttached) {
+            val b = coords.boundsInWindow()
+            if (b.width > 0f && b.height > 0f) {
+                MaskRegistry.registerUnmask(token, RectF(b.left, b.top, b.right, b.bottom))
+            } else {
+                MaskRegistry.unregisterUnmask(token)
+            }
+        } else {
+            MaskRegistry.unregisterUnmask(token)
+        }
+    }
+}
+
 /** Marks an Android View so its screen bounds are redacted inside native Rust memory. */
 fun View.setRetraceMasked(masked: Boolean) {
     setTag(R.id.retrace_mask_tag, masked)
+}
+
+/**
+ * Whitelists an Android View (and its subtree, except explicitly masked or password children)
+ * from automatic redaction when `RetraceConfig(maskAllText = true)` is enabled.
+ */
+fun View.setRetraceUnmasked(unmasked: Boolean) {
+    setTag(R.id.retrace_unmask_tag, unmasked)
 }
 
 /** Reusable zero-allocation buffer for collecting normalized PII mask rects across frames. */
@@ -57,6 +90,7 @@ internal class MaskBuffer {
 
 internal object MaskRegistry {
     private val composeMasks = ConcurrentHashMap<Any, RectF>()
+    private val composeUnmasks = ConcurrentHashMap<Any, RectF>()
 
     fun register(token: Any, rect: RectF) {
         composeMasks[token] = rect
@@ -66,6 +100,14 @@ internal object MaskRegistry {
         composeMasks.remove(token)
     }
 
+    fun registerUnmask(token: Any, rect: RectF) {
+        composeUnmasks[token] = rect
+    }
+
+    fun unregisterUnmask(token: Any) {
+        composeUnmasks.remove(token)
+    }
+
     /**
      * Populates [buffer] with normalized `[0.0, 1.0]` PII mask rects (`[x, y, w, h, ...]`)
      * with zero per-frame heap allocations once warmed up.
@@ -73,6 +115,7 @@ internal object MaskRegistry {
     fun collectNormalizedMasksInto(
         decorView: View,
         autoMaskPasswords: Boolean,
+        maskAllText: Boolean,
         paddingDp: Float,
         buffer: MaskBuffer,
     ): Int {
@@ -89,7 +132,14 @@ internal object MaskRegistry {
         for (r in composeMasks.values) {
             writeRect(buffer, rectCount++, r.left, r.top, r.right, r.bottom)
         }
-        rectCount = collectViewMasks(decorView, autoMaskPasswords, buffer, rectCount)
+        rectCount = collectViewMasks(
+            view = decorView,
+            autoMaskPasswords = autoMaskPasswords,
+            maskAllText = maskAllText,
+            inUnmaskedSubtree = false,
+            buffer = buffer,
+            startCount = rectCount,
+        )
 
         val neededFloats = rectCount * 4
         if (neededFloats == 0) {
@@ -136,14 +186,30 @@ internal object MaskRegistry {
     private fun collectViewMasks(
         view: View,
         autoMaskPasswords: Boolean,
+        maskAllText: Boolean,
+        inUnmaskedSubtree: Boolean,
         buffer: MaskBuffer,
         startCount: Int,
     ): Int {
         if (view.visibility != View.VISIBLE || view.width <= 0 || view.height <= 0) return startCount
 
+        // Precedence: explicit mask > password auto-mask (unless explicitly unmasked on this view)
+        // > explicit unmask / unmasked subtree > maskAllText auto-mask.
         val explicitlyMasked = view.getTag(R.id.retrace_mask_tag) == true
-        val autoMasked = autoMaskPasswords && view is EditText && isSensitiveInput(view.inputType)
-        if (explicitlyMasked || autoMasked) {
+        val explicitlyUnmasked = view.getTag(R.id.retrace_unmask_tag) == true
+        val subtreeUnmasked = inUnmaskedSubtree || explicitlyUnmasked
+
+        val isPassword = autoMaskPasswords && view is EditText && isSensitiveInput(view.inputType)
+        val isAutoText = maskAllText && (view is TextView || view is WebView)
+
+        val shouldMask = when {
+            explicitlyMasked -> true
+            isPassword -> !explicitlyUnmasked
+            isAutoText -> !subtreeUnmasked && !isCoveredByComposeUnmask(view, buffer.locScratch)
+            else -> false
+        }
+
+        if (shouldMask) {
             val loc = buffer.locScratch
             view.getLocationInWindow(loc)
             writeRect(
@@ -160,10 +226,32 @@ internal object MaskRegistry {
         var count = startCount
         if (view is ViewGroup) {
             for (idx in 0 until view.childCount) {
-                count = collectViewMasks(view.getChildAt(idx), autoMaskPasswords, buffer, count)
+                count = collectViewMasks(
+                    view = view.getChildAt(idx),
+                    autoMaskPasswords = autoMaskPasswords,
+                    maskAllText = maskAllText,
+                    inUnmaskedSubtree = subtreeUnmasked,
+                    buffer = buffer,
+                    startCount = count,
+                )
             }
         }
         return count
+    }
+
+    private fun isCoveredByComposeUnmask(view: View, locScratch: IntArray): Boolean {
+        if (composeUnmasks.isEmpty()) return false
+        view.getLocationInWindow(locScratch)
+        val left = locScratch[0].toFloat()
+        val top = locScratch[1].toFloat()
+        val right = left + view.width
+        val bottom = top + view.height
+        for (u in composeUnmasks.values) {
+            if (u.left <= left + 2f && u.top <= top + 2f && u.right >= right - 2f && u.bottom >= bottom - 2f) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun isSensitiveInput(inputType: Int): Boolean {

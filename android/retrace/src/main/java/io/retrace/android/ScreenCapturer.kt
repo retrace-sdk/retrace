@@ -171,6 +171,7 @@ internal class ScreenCapturer(
             val maskCount = MaskRegistry.collectNormalizedMasksInto(
                 decorView = decor,
                 autoMaskPasswords = config.maskPasswordsAutomatically,
+                maskAllText = config.maskAllText,
                 paddingDp = config.maskPaddingDp,
                 buffer = maskBuffer,
             )
