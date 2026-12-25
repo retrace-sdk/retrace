@@ -1,6 +1,27 @@
 use crate::config::RecordKind;
 use crate::RetraceError;
 
+/// Maximum decoded frame dimension accepted from untrusted `.rtr` replay segments.
+pub const MAX_DECODED_DIM: u32 = 4096;
+/// Maximum uncompressed record size (32 MiB) to defeat LZ4 decompression OOM bombs.
+pub const MAX_UNCOMPRESSED_RECORD_BYTES: usize = 32 * 1024 * 1024;
+
+fn decompress_bounded(payload: &[u8]) -> Result<Vec<u8>, RetraceError> {
+    if payload.len() < 4 {
+        return Err(RetraceError::CorruptData(
+            "compressed payload shorter than 4-byte length prefix".into(),
+        ));
+    }
+    let uncompressed_len = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
+    if uncompressed_len > MAX_UNCOMPRESSED_RECORD_BYTES {
+        return Err(RetraceError::CorruptData(format!(
+            "uncompressed record size {uncompressed_len} exceeds safety limit {MAX_UNCOMPRESSED_RECORD_BYTES}"
+        )));
+    }
+    lz4_flex::block::decompress(&payload[4..], uncompressed_len)
+        .map_err(|e| RetraceError::CorruptData(format!("lz4 decompress: {e}")))
+}
+
 /// Metadata for an encoded frame whose compressed bytes live inside [`TileEncoder`]'s scratch buffer.
 #[derive(Debug, Clone, Copy)]
 pub struct EncodedMeta {
@@ -76,7 +97,7 @@ impl TileEncoder {
         let tiles_y = h.div_ceil(ts);
         let total_tiles = (tiles_x * tiles_y) as u32;
 
-        if force_keyframe || prev_rgb.map_or(true, |p| p.len() != curr_rgb.len()) {
+        if force_keyframe || prev_rgb.is_none_or(|p| p.len() != curr_rgb.len()) {
             return self.encode_keyframe(curr_rgb, width, height, total_tiles);
         }
 
@@ -207,14 +228,21 @@ pub fn decode_frame_into_canvas(
 ) -> Result<Option<DirtyRect>, RetraceError> {
     match kind {
         RecordKind::Keyframe => {
-            let raw = lz4_flex::block::decompress_size_prepended(payload)
-                .map_err(|e| RetraceError::CorruptData(format!("lz4 keyframe: {e}")))?;
+            let raw = decompress_bounded(payload)?;
             if raw.len() < 4 {
                 return Err(RetraceError::CorruptData("keyframe header too short".into()));
             }
             let w = u16::from_le_bytes([raw[0], raw[1]]) as u32;
             let h = u16::from_le_bytes([raw[2], raw[3]]) as u32;
-            let expected = (w as usize) * (h as usize) * 3;
+            if w < 2 || h < 2 || w > MAX_DECODED_DIM || h > MAX_DECODED_DIM {
+                return Err(RetraceError::CorruptData(format!(
+                    "keyframe dimensions {w}x{h} outside allowed 2..={MAX_DECODED_DIM} bounds"
+                )));
+            }
+            let expected = (w as usize)
+                .checked_mul(h as usize)
+                .and_then(|px| px.checked_mul(3))
+                .ok_or_else(|| RetraceError::CorruptData("keyframe size overflow".into()))?;
             if raw.len() != 4 + expected {
                 return Err(RetraceError::CorruptData(format!(
                     "keyframe size mismatch: got {}, expected {}",
@@ -229,8 +257,7 @@ pub fn decode_frame_into_canvas(
             Ok(Some(DirtyRect::full(w, h)))
         }
         RecordKind::Delta => {
-            let raw = lz4_flex::block::decompress_size_prepended(payload)
-                .map_err(|e| RetraceError::CorruptData(format!("lz4 delta: {e}")))?;
+            let raw = decompress_bounded(payload)?;
             if raw.len() < 7 {
                 return Err(RetraceError::CorruptData("delta header too short".into()));
             }
@@ -238,8 +265,10 @@ pub fn decode_frame_into_canvas(
             let h = u16::from_le_bytes([raw[2], raw[3]]) as u32;
             let ts = raw[4] as usize;
             let num_tiles = u16::from_le_bytes([raw[5], raw[6]]) as usize;
-            if w != *canvas_w || h != *canvas_h || canvas_rgb.len() != (w as usize) * (h as usize) * 3
-            {
+            let expected_canvas = (w as usize)
+                .checked_mul(h as usize)
+                .and_then(|px| px.checked_mul(3));
+            if w != *canvas_w || h != *canvas_h || expected_canvas != Some(canvas_rgb.len()) {
                 return Ok(None);
             }
             if ts == 0 {

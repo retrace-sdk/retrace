@@ -1,0 +1,7 @@
+# Maintainer review required for security-sensitive core, FFI, platform SDK, and CI/Release paths
+/crates/                @KimSungBeen
+/android/retrace/       @KimSungBeen
+/ios/                   @KimSungBeen
+/scripts/               @KimSungBeen
+/.github/               @KimSungBeen
+/SECURITY.md            @KimSungBeen

@@ -1,3 +1,5 @@
+#![allow(clippy::missing_safety_doc, clippy::too_many_arguments, clippy::large_enum_variant)]
+
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;

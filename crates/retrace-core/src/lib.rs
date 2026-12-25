@@ -104,6 +104,7 @@ impl RetraceRecorder {
         self.push_frame_4ch(bgra, src_w, src_h, src_stride, timestamp_ms, masks, true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn push_frame_4ch(
         &mut self,
         pixels: &[u8],
@@ -115,6 +116,22 @@ impl RetraceRecorder {
         is_bgra: bool,
     ) -> Result<IngestResult, RetraceError> {
         let t0 = Instant::now();
+
+        // Fail-closed validation: reject malformed/non-finite mask coordinates rather than
+        // risking silent unredacted PII storage.
+        for m in masks {
+            if !m.x.is_finite()
+                || !m.y.is_finite()
+                || !m.width.is_finite()
+                || !m.height.is_finite()
+                || m.width < 0.0
+                || m.height < 0.0
+            {
+                return Err(RetraceError::InvalidFrame(
+                    "invalid PII mask rectangle (non-finite or negative dimensions)".into(),
+                ));
+            }
+        }
 
         let (dst_w, dst_h) = ImageProcessor::compute_target_dims(
             src_w,
@@ -156,7 +173,7 @@ impl RetraceRecorder {
         let dims_changed = self.last_dims != (dst_w, dst_h);
         let keyframe_due = self
             .last_keyframe_ts
-            .map_or(true, |ts| timestamp_ms.saturating_sub(ts) >= self.config.keyframe_interval_ms);
+            .is_none_or(|ts| timestamp_ms.saturating_sub(ts) >= self.config.keyframe_interval_ms);
         let force_keyframe = dims_changed || keyframe_due || !self.has_written_in_segment;
 
         let prev_slice = if dims_changed || self.prev_rgb.is_empty() {
@@ -312,11 +329,7 @@ pub fn inspect_directory(storage_dir: impl AsRef<Path>) -> Result<StorageInspect
         }
     }
 
-    let duration_ms = if min_ts <= max_ts {
-        max_ts - min_ts
-    } else {
-        0
-    };
+    let duration_ms = max_ts.saturating_sub(min_ts);
 
     Ok(StorageInspection {
         segment_count: rec.recovered_segments,
@@ -419,7 +432,16 @@ fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), RetraceError> {
             fs::create_dir_all(parent)?;
         }
     }
-    fs::write(path, bytes)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    use std::io::Write;
+    let mut f = opts.open(path)?;
+    f.write_all(bytes)?;
     Ok(())
 }
 
@@ -895,7 +917,7 @@ mod tests {
             let rgba = make_synthetic_ui_rgba(w, h, i);
             // Convert synthetic RGBA to BGRA (iOS CVPixelBuffer layout)
             let mut bgra = rgba.clone();
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
             rec.push_frame_bgra(&bgra, w, h, w * 4, 2_000 + (i as u64) * 350, &[mask])
@@ -929,5 +951,74 @@ mod tests {
         assert_eq!(&mp4_bytes[mdat_off + 4..mdat_off + 8], b"mdat");
         assert!(mp4_bytes.windows(4).any(|w| w == b"avcC"));
         assert!(mp4_bytes.windows(4).any(|w| w == b"stts"));
+    }
+
+    #[test]
+    fn security_lz4_decompression_bomb_is_rejected() {
+        // Craft a 12-byte LZ4 payload claiming 4 GiB uncompressed size
+        let mut bomb = Vec::new();
+        bomb.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        bomb.extend_from_slice(&[0u8; 8]);
+        let mut canvas = Vec::new();
+        let (mut w, mut h) = (0u32, 0u32);
+        let err = decode_frame_into_canvas(
+            RecordKind::Keyframe,
+            &bomb,
+            &mut canvas,
+            &mut w,
+            &mut h,
+        )
+        .unwrap_err();
+        assert!(matches!(err, RetraceError::CorruptData(_)));
+    }
+
+    #[test]
+    fn security_oversized_keyframe_dimensions_rejected() {
+        // Compress a 4-byte keyframe claiming 65535x65535 dimensions
+        let header = [0xFFu8, 0xFF, 0xFF, 0xFF];
+        let payload = lz4_flex::block::compress_prepend_size(&header);
+        let mut canvas = Vec::new();
+        let (mut w, mut h) = (0u32, 0u32);
+        let err = decode_frame_into_canvas(
+            RecordKind::Keyframe,
+            &payload,
+            &mut canvas,
+            &mut w,
+            &mut h,
+        )
+        .unwrap_err();
+        assert!(matches!(err, RetraceError::CorruptData(_)));
+    }
+
+    #[test]
+    fn security_nan_mask_fails_closed() {
+        let dir = tempdir().unwrap();
+        let mut rec = RetraceRecorder::open(RecorderConfig::new(dir.path())).unwrap();
+        let rgba = vec![255u8; 32 * 32 * 4];
+        let bad_mask = MaskRect {
+            x: f32::NAN,
+            y: 0.1,
+            width: 0.5,
+            height: 0.2,
+        };
+        let err = rec
+            .push_frame_rgba(&rgba, 32, 32, 32 * 4, 1_000, &[bad_mask])
+            .unwrap_err();
+        assert!(matches!(err, RetraceError::InvalidFrame(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_symlink_segment_is_rejected() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let victim = dir.path().join("victim.txt");
+        fs::write(&victim, b"sensitive").unwrap();
+        symlink(&victim, dir.path().join("seg_0.rtr")).unwrap();
+
+        let err = RetraceRecorder::open(RecorderConfig::new(dir.path()));
+        assert!(err.is_err());
+        // Victim file must remain completely untouched
+        assert_eq!(fs::read(&victim).unwrap(), b"sensitive");
     }
 }

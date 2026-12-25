@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_arguments, clippy::large_enum_variant)]
+
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::slice;
@@ -34,7 +36,7 @@ impl MaskStorage {
 }
 
 fn parse_masks(env: &JNIEnv, masks_arr: &JFloatArray, count: jint) -> Result<MaskStorage, String> {
-    if masks_arr.is_null() || count <= 0 {
+    if count <= 0 {
         return Ok(MaskStorage::Stack {
             len: 0,
             buf: [MaskRect {
@@ -44,6 +46,9 @@ fn parse_masks(env: &JNIEnv, masks_arr: &JFloatArray, count: jint) -> Result<Mas
                 height: 0.0,
             }; 16],
         });
+    }
+    if masks_arr.is_null() {
+        return Err("masks array is null while mask_float_count > 0".into());
     }
     let float_len = (count as usize) & !3;
     if float_len == 0 {
@@ -69,9 +74,9 @@ fn parse_masks(env: &JNIEnv, masks_arr: &JFloatArray, count: jint) -> Result<Mas
             height: 0.0,
         }; 16];
         let rects = float_len / 4;
-        for i in 0..rects {
+        for (i, slot) in buf.iter_mut().enumerate().take(rects) {
             let base = i * 4;
-            buf[i] = MaskRect {
+            *slot = MaskRect {
                 x: raw[base],
                 y: raw[base + 1],
                 width: raw[base + 2],
@@ -84,7 +89,7 @@ fn parse_masks(env: &JNIEnv, masks_arr: &JFloatArray, count: jint) -> Result<Mas
         env.get_float_array_region(masks_arr, 0, &mut raw)
             .map_err(|e| format!("mask array read: {e}"))?;
         let mut out = Vec::with_capacity(float_len / 4);
-        for chunk in raw.chunks_exact(4) {
+        for chunk in raw.as_chunks::<4>().0 {
             out.push(MaskRect {
                 x: chunk[0],
                 y: chunk[1],
@@ -398,6 +403,11 @@ pub extern "system" fn Java_io_retrace_android_RetraceNative_nativePushByteBuffe
         }
     };
 
+    if width <= 0 || height <= 0 || stride < 0 {
+        throw_runtime(&mut env, "width and height must be positive and stride non-negative");
+        return 0;
+    }
+
     let pixels = unsafe { slice::from_raw_parts(ptr as *const c_void as *const u8, cap) };
     let h = unsafe { &*(handle as *const Handle) };
     let mut guard = match h.0.lock() {
@@ -407,9 +417,9 @@ pub extern "system" fn Java_io_retrace_android_RetraceNative_nativePushByteBuffe
 
     match guard.push_frame_rgba(
         pixels,
-        width.max(0) as u32,
-        height.max(0) as u32,
-        stride.max(0) as u32,
+        width as u32,
+        height as u32,
+        stride as u32,
         timestamp_ms.max(0) as u64,
         mask_storage.as_slice(),
     ) {

@@ -12,6 +12,10 @@ const REC_MAGIC: u32 = 0x5254_5246; // "RTRF"
 const HEADER_SIZE: usize = 64;
 const REC_HEADER_SIZE: usize = 32;
 const SEG_NAMES: [&str; 2] = ["seg_0.rtr", "seg_1.rtr"];
+/// Hard upper bound per rotating segment (64 MiB) to prevent oversized mmap DoS.
+pub const MAX_SEGMENT_BYTES: usize = 64 * 1024 * 1024;
+/// Hard upper bound on records decoded from a single segment to bound memory usage.
+const MAX_RECORDS_PER_SEGMENT: usize = 200_000;
 
 #[derive(Debug, Clone)]
 pub struct StoredRecord {
@@ -45,7 +49,7 @@ pub struct RingStorage {
 
 impl RingStorage {
     pub fn open(dir: &Path, segment_size: usize) -> Result<Self, RetraceError> {
-        let segment_size = segment_size.max(64 * 1024);
+        let segment_size = segment_size.clamp(64 * 1024, MAX_SEGMENT_BYTES);
         fs::create_dir_all(dir)?;
 
         // Inspect existing segments so we continue monotonically after restart/crash.
@@ -227,16 +231,31 @@ pub fn recover_directory(dir: &Path) -> Result<RecoveryResult, RetraceError> {
     })
 }
 
+fn reject_symlink(path: &Path) -> Result<(), RetraceError> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(RetraceError::CorruptData(format!(
+                "refusing to follow symlink segment: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn init_segment(path: &Path, size: usize, generation: u64) -> Result<MmapMut, RetraceError> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
+    reject_symlink(path)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(path)?;
     file.set_len(size as u64)?;
 
-    // SAFETY: We exclusively own this newly created/truncated segment file in our app directory.
+    // SAFETY: We exclusively own this newly created/truncated regular segment file in our app directory.
     let mut mmap = unsafe { MmapMut::map_mut(&file)? };
     mmap[0..8].copy_from_slice(SEG_MAGIC);
     mmap[8..16].copy_from_slice(&generation.to_le_bytes());
@@ -250,12 +269,23 @@ fn init_segment(path: &Path, size: usize, generation: u64) -> Result<MmapMut, Re
 }
 
 fn read_segment_file(path: &Path) -> Result<(u64, Vec<StoredRecord>, bool), RetraceError> {
+    reject_symlink(path)?;
     let file = File::open(path)?;
     let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(RetraceError::CorruptData("segment is not a regular file".into()));
+    }
     if (meta.len() as usize) < HEADER_SIZE {
         return Err(RetraceError::CorruptData("segment smaller than header".into()));
     }
-    // SAFETY: Read-only mmap for sequential CRC-verified scanning.
+    if meta.len() > MAX_SEGMENT_BYTES as u64 {
+        return Err(RetraceError::CorruptData(format!(
+            "segment size {} exceeds maximum allowed {} bytes",
+            meta.len(),
+            MAX_SEGMENT_BYTES
+        )));
+    }
+    // SAFETY: Read-only mmap of a bounded regular file for sequential CRC-verified scanning.
     let mmap = unsafe { Mmap::map(&file)? };
     if &mmap[0..8] != SEG_MAGIC {
         return Err(RetraceError::CorruptData("bad segment magic".into()));
@@ -268,6 +298,10 @@ fn read_segment_file(path: &Path) -> Result<(u64, Vec<StoredRecord>, bool), Retr
     let mut skipped_corrupt_tail = false;
 
     while off + REC_HEADER_SIZE <= cap {
+        if records.len() >= MAX_RECORDS_PER_SEGMENT {
+            skipped_corrupt_tail = true;
+            break;
+        }
         let magic = u32::from_le_bytes(mmap[off..off + 4].try_into().unwrap());
         if magic == 0 {
             // Normal clean end-of-log sentinel

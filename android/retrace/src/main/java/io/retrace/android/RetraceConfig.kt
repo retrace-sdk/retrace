@@ -36,6 +36,8 @@ data class RetraceConfig(
     val maskPaddingDp: Float = 4f,
     /** Automatically redact password/email EditText fields. */
     val maskPasswordsAutomatically: Boolean = true,
+    /** Automatically skip screen capture on windows marked with `WindowManager.LayoutParams.FLAG_SECURE`. */
+    val respectFlagSecure: Boolean = true,
     /** Record touch coordinates so exported replays show user tap ripples. */
     val recordTouches: Boolean = true,
     /** Install an UncaughtExceptionHandler hook that marks pending crash replays and flushes mmap. */

@@ -10,15 +10,19 @@ permissions:
 
 jobs:
   rust-test:
-    name: Rust Core, FFI & MP4 Validation
+    name: Rust Core, Security Tests, Clippy & MP4 Validation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Install ffmpeg for MP4 verification
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Run Rust workspace unit tests
+      - name: Lint workspace with Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run Rust workspace & adversarial security unit tests
         run: cargo test --workspace
       - name: Verify WebP-only feature gate (--no-default-features)
         run: cargo check --locked -p retrace-core --no-default-features
@@ -27,6 +31,25 @@ jobs:
           cargo run --release -p retrace-cli -- bench --frames 30 --out /tmp/bench.webp --out-mp4 /tmp/bench.mp4
           ffprobe -v error -show_format -show_streams /tmp/bench.mp4
           ffmpeg -v error -i /tmp/bench.mp4 -f null -
+
+  security-audit:
+    name: Supply-Chain & Zero-Permission Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: RustSec CVE vulnerability audit
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Enforce Zero-Permission Android SDK Manifest
+        run: |
+          if grep -i "uses-permission" android/retrace/src/main/AndroidManifest.xml; then
+            echo "ERROR: :retrace SDK must not declare any Android permissions (Zero-Network guarantee)"
+            exit 1
+          fi
+      - name: Verify iOS PrivacyInfo.xcprivacy manifest validity
+        run: |
+          python3 -c 'import plistlib; d=plistlib.load(open("ios/Sources/Retrace/PrivacyInfo.xcprivacy","rb")); assert d["NSPrivacyTracking"] is False; assert d["NSPrivacyCollectedDataTypes"] == []'
 
   android-build:
     name: Android NDK (16KB ELF) & AAR/APK Build
