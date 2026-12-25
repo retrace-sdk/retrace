@@ -4,16 +4,72 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      cargo-minor-and-patch:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Defer breaking Rust crate bumps (e.g. jni, lz4_flex, fast_image_resize) to
+      # intentional upgrades; Dependabot CVE security updates still run independently.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "gradle"
     directory: "/android"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      gradle-minor-and-patch:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Defer isolated major toolchain bumps (AGP 9.x, gradle-wrapper 9.x, etc.) for
+      # coordinated upgrades off the AGP 8.9.1 / Gradle 8.14.3 baseline.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+      # 0.36+ requires AGP 8.13+; keep 0.34.x patches only and lift with the AGP/Gradle upgrade.
+      - dependency-name: "com.vanniktech.maven.publish"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      # Kotlin 2.2+ removes kotlinOptions { jvmTarget } and must move with AGP/Compose;
+      # keep 2.1.x patches only and lift during the coordinated toolchain upgrade.
+      - dependency-name: "org.jetbrains.kotlin.*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      # Newer Compose BOM releases (2025.05+ / 2026.x) fail on Kotlin 2.1.20 / AGP 8.9.1;
+      # keep 2025.04.xx patches only and lift during the coordinated toolchain upgrade.
+      - dependency-name: "androidx.compose:compose-bom"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      # core-ktx 1.16+ requires a newer compileSdk/AGP; keep 1.15.x patches only and
+      # lift during the coordinated toolchain upgrade.
+      - dependency-name: "androidx.core:core-ktx"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
