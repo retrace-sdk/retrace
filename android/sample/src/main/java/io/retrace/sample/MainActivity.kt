@@ -260,6 +260,31 @@ private fun RetraceDemoScreen() {
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF64748B),
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                Retrace.shareByEmail(
+                                    context = context,
+                                    recipients = listOf("bugs@example.com"),
+                                    replay = res,
+                                )
+                            },
+                        ) {
+                            Text("이메일로 리포트")
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                Retrace.share(context = context, replay = res)
+                            },
+                        ) {
+                            Text("Slack/앱 공유")
+                        }
+                    }
                     if (res.file.extension.equals("mp4", ignoreCase = true)) {
                         Mp4VideoPreview(file = res.file)
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

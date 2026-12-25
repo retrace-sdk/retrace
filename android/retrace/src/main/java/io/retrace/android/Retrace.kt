@@ -118,7 +118,10 @@ object Retrace {
             RetraceNative.nativeFlushAsync(h)
         }
         val targetFile = outputFile
-            ?: File(context.cacheDir, "retrace_${System.currentTimeMillis()}.${format.fileExtension}")
+            ?: File(
+                RetraceShare.exportsDir(context),
+                "retrace_${System.currentTimeMillis()}.${format.fileExtension}",
+            )
         val dirPath = storageDir(context).absolutePath
         val stats = when (format) {
             ExportFormat.WEBP -> RetraceNative.nativeExportWebp(
@@ -159,6 +162,65 @@ object Retrace {
         renderTouches = renderTouches,
         format = ExportFormat.MP4,
     )
+
+    /**
+     * Opens the user's email client (Gmail, Outlook, etc.) pre-addressed to [recipients] with the
+     * exported [replay] (`.mp4` or `.webp`) and non-PII device diagnostics attached.
+     *
+     * Requires zero backend storage and zero `INTERNET` permission. Falls back to the system Share
+     * Sheet if no dedicated email client is installed.
+     *
+     * @return `true` if a mail or share activity was launched.
+     */
+    fun shareByEmail(
+        context: Context,
+        recipients: List<String>,
+        replay: ExportResult,
+        subject: String = "[Bug Report] ${context.packageName}",
+        body: String = RetraceShare.buildDefaultDiagnosticBody(context, replay),
+    ): Boolean {
+        val mailIntent = RetraceShare.createEmailIntent(
+            context = context,
+            recipients = recipients,
+            replay = replay,
+            subject = subject,
+            body = body,
+        )
+        return try {
+            context.startActivity(mailIntent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            share(context = context, replay = replay, subject = subject, body = body)
+        }
+    }
+
+    /**
+     * Opens the system Share Sheet so users or QA can send [replay] directly to Email, Slack,
+     * Discord, Teams, KakaoTalk, or any installed app with zero backend infrastructure.
+     *
+     * @return `true` if the share chooser was launched.
+     */
+    fun share(
+        context: Context,
+        replay: ExportResult,
+        subject: String = "[Bug Report] ${context.packageName}",
+        body: String = RetraceShare.buildDefaultDiagnosticBody(context, replay),
+        chooserTitle: String = "Share Retrace Replay",
+    ): Boolean {
+        val intent = RetraceShare.createShareIntent(
+            context = context,
+            replay = replay,
+            subject = subject,
+            body = body,
+            chooserTitle = chooserTitle,
+        )
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        }
+    }
 
     /** Inspects the current mmap ring buffer without running WebP encoding. */
     fun inspect(context: Context): InspectionResult {

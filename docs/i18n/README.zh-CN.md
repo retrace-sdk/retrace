@@ -5,8 +5,8 @@
     <img alt="Retrace — Mobile Flight Recorder" src="../../assets/logo-light.svg" width="360">
   </picture>
 
-  <p><strong>零后端基础设施的 Rust 移动端黑匣子（Flight Recorder）SDK，全面支持 Android &amp; iOS。</strong><br/>
-  将崩溃、ANR 或用户反馈前最后 30–60 秒的界面操作导出为单个 <strong>26 KB H.264 MP4</strong> 或 <strong>39 KB Animated WebP</strong> 文件。</p>
+  <p><strong>把模糊的用户 Bug 反馈变成 26 KB 实况视频报告 — 零后端、零对象存储。</strong><br/>
+  支持 Android (API 21+) 与 iOS (13+) 的 Rust 移动端黑匣子 SDK，将崩溃或反馈前 30 秒视频直接投递到 <strong>邮件、Slack、Discord、Jira 或 S3</strong>。</p>
 
   <p>
     <a href="../../README.md">English</a> ·
@@ -18,8 +18,13 @@
 
 ---
 
-> **导出的 `.mp4` 或 `.webp` 可直接拖入 Slack、Jira、Linear、Datadog、Firebase 或 S3 播放。**
-> 无需回放服务器 · 无按量 SaaS 费用 · 零 `MediaCodec` 硬件编码冲突。
+## 真实场景：周五 15:14，线上支付页崩溃
+
+| 没有 Retrace | **接入 Retrace 后** |
+| :--- | :--- |
+| 客服工单：“支付点不了，闪退了。” | 用户点击“反馈问题”（或下次启动点击“发送崩溃视频”）。 |
+| Crashlytics 只有一行堆栈，完全不知道用户点了什么。 | **自动导出崩溃前 30 秒的 26 KB MP4**（银行卡号在原生内存中已脱敏，点击波纹清晰可见）。 |
+| 运营、产品、研发花 4 小时反复沟通复现。 | **在邮件、Slack、Discord 或 Jira 中一键播放**，30 秒定位连续双击竞态 Bug。 |
 
 ## 实机录屏演示（由 Retrace 自身导出）
 
@@ -29,46 +34,41 @@
   <sub><em>Android <code>:sample</code> 端侧直接导出的未剪辑回放 — 银行卡号经 <code>Modifier.retraceMask()</code> 在原生内存中即时遮罩 · <a href="../../assets/demo.mp4">查看 188 KB H.264 MP4</a></em></sub>
 </div>
 
-## 核心优势
+## 视频报告传到哪里？（无需自建存储服务器）
 
-- **Android & iOS 100% 共享 Rust 核心 (`retrace-core`)**：Android 采用 NDK `AndroidBitmap_lockPixels` 零拷贝 JNI，iOS 采用 C-ABI XCFramework + Swift Package。
-- **零 `MediaCodec` 冲突**：热路径仅使用 ARM64 NEON + 16×16 脏块差分 + 零分配 LZ4，绝不与 ExoPlayer、相机或 WebRTC 争夺硬件编码器。
-- **崩溃 / OOM / LMK 强恢复**：双段循环 `mmap` 环形缓冲区 + CRC32 校验，进程突然被杀也能无损恢复崩溃前最后一刻画面。
-- **原生内存级隐私脱敏 (PII Masking)**：支持 Compose `Modifier.retraceMask()`、SwiftUI `.retraceMask()` 及密码/邮箱输入框自动识别，像素落盘前即在原生 RAM 中完成遮罩。
-- **极致体积的 MP4 与 Animated WebP**：30 秒界面回放仅 **26.3 KB (Faststart H.264 MP4)** 或 **39.7 KB (无损 Animated WebP)**。
-
-## 实测性能指标
-
-| 指标 | 实测结果 |
-| :--- | :--- |
-| **Android 模拟器热路径 (Pixel 5 API 32, BOOST 10 FPS)** | **0.88 ms**（优化前 17.64 ms，**提速 20 倍**） |
-| **GPU 预缩放快速路径 (`360×800`, 零堆分配)** | **p50 0.74 ms / avg 0.78 ms** |
-| **环形缓冲区占用 (60 帧)** | **87.0 KB**（较原始 RGBA 593.3 MB 缩小 **6,982 倍**） |
-| **30 秒 Faststart H.264 MP4 (`avc1`, VFR)** | **26.3 KB · 146 ms** |
-| **30 秒无损 Animated WebP** | **39.7 KB · 21 ms** |
+| 团队阶段 / 场景 | 接收方式 | 需要存储服务器？ | 接入成本 |
+| :--- | :--- | :---: | :--- |
+| **独立 / 中小开发者** | **内置邮件报告** (`Retrace.shareByEmail` / `RetraceDelivery.makeMailComposer`) — 自动附带 26 KB MP4 与设备信息直达邮箱 | **不需要 (0 运维)** | **1 行代码** |
+| **客服 / QA / 内测用户** | **内置系统分享面板** (`Retrace.share` / `presentShareSheet`) — 一键分享至 Slack、Discord、微信/飞书、AirDrop | **不需要 (0 运维)** | **1 行代码** |
+| **创业 / 研发团队** | **Slack / Discord Webhook** — 崩溃重启后自动推送到 `#crash-alerts` 频道内直接播放 | **不需要 (频道托管)** | 宿主 5 行 POST |
+| **企业现有体系** | 附加到 **Jira / Linear / Zendesk / Sentry / S3** | 复用现有工具 | 传入 `File` / `URL` |
 
 ## 快速上手
 
-### Android (Kotlin / Jetpack Compose)
+### Android (API 21+ · Kotlin / Jetpack Compose)
 ```kotlin
 Retrace.install(this, RetraceConfig(idleFps = 2, activeFps = 10))
 OutlinedTextField(value = card, onValueChange = { card = it }, modifier = Modifier.retraceMask())
-if (Retrace.hasPendingCrashReplay(context)) {
-    val replay = Retrace.exportReplay(context, format = ExportFormat.MP4)
-    Retrace.acknowledgeCrashReplay(context)
-}
+
+// 零后端：1 行代码通过邮件附带 26 KB MP4 与设备信息发送给开发者
+val replay = Retrace.exportMp4(context)
+Retrace.shareByEmail(context, recipients = listOf("bugs@yourapp.com"), replay = replay)
 ```
 
-### iOS (Swift / SwiftUI)
+### iOS (iOS 13+ · Swift / SwiftUI)
 ```swift
-try Retrace.install(config: RetraceConfig(idleFps = 2, activeFps = 10))
+try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10))
 TextField("Card Number", text: $card).retraceMask()
-if Retrace.hasPendingCrashReplay() {
-    let replay = try await Retrace.exportReplay(format: .mp4)
-    Retrace.acknowledgeCrashReplay()
+
+let replay = try await Retrace.exportMp4()
+if let mail = RetraceDelivery.makeMailComposer(to: ["bugs@yourapp.com"], replay: replay) {
+    vc.present(mail, animated: true)
+} else {
+    RetraceDelivery.presentShareSheet(from: vc, replay: replay)
 }
 ```
 
-## 开源协议
+## 安全与开源协议
 
+零网络代码、Android 零权限、iOS `PrivacyInfo.xcprivacy` 与 SLSA 构建溯源说明见 [SECURITY.md](../../SECURITY.md)。
 采用 [MIT](../../LICENSE) / Apache-2.0 双重许可（OpenH264 软件编码器采用 BSD-2-Clause）。

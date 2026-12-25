@@ -5,8 +5,8 @@
     <img alt="Retrace — Mobile Flight Recorder" src="../../assets/logo-light.svg" width="360">
   </picture>
 
-  <p><strong>バックエンド不要・Rust 製の Android &amp; iOS フライトレコーダー SDK。</strong><br/>
-  クラッシュ・ANR・バグ報告の直前 30〜60 秒の UI を、単一の <strong>26 KB H.264 MP4</strong> または <strong>39 KB Animated WebP</strong> として書き出します。</p>
+  <p><strong>曖昧なバグ報告を 26 KB の動画レポートに — バックエンド・ストレージ不要。</strong><br/>
+  Android (API 21+) &amp; iOS (13+) 向け Rust フライトレコーダー SDK。クラッシュ直前 30 秒の UI 動画を <strong>メール・Slack・Discord・Jira・S3</strong> へ直接届けます。</p>
 
   <p>
     <a href="../../README.md">English</a> ·
@@ -18,8 +18,13 @@
 
 ---
 
-> **書き出した `.mp4` / `.webp` はそのまま Slack・Jira・Linear・Datadog・Firebase・S3 に添付可能。**
-> 専用リプレイサーバー不要 · セッション課金なし · `MediaCodec` 競合ゼロ。
+## 現場シナリオ：金曜 15:14、決済画面でクラッシュ発生
+
+| Retrace 導入前 | **Retrace 導入後** |
+| :--- | :--- |
+| CS 問い合わせ：「決済ができません」 | ユーザーが「バグを報告」をタップ（または再起動時にクラッシュ報告） |
+| Crashlytics：スタックトレースのみで直前操作が不明 | **直前 30 秒を 26 KB MP4 で書き出し**（カード番号は RAM 上で自動墨消し・タップ位置を表示） |
+| 運用・PM・開発が再現手順の特定に数時間 | **メール・Slack・Discord・Jira で 1 クリック再生**、30 秒で原因特定 |
 
 ## 実機デモ（Retrace 自身で録画）
 
@@ -29,46 +34,41 @@
   <sub><em>Android <code>:sample</code> でオンデバイス書き出しした無編集リプレイ — カード番号は <code>Modifier.retraceMask()</code> によりネイティブ RAM 上で自動墨消し · <a href="../../assets/demo.mp4">188 KB H.264 MP4 を開く</a></em></sub>
 </div>
 
-## 主な特長
+## 動画レポートの受け取り方（ストレージサーバー不要）
 
-- **共通 Rust コア (`retrace-core`)**: Android (JNI `AndroidBitmap_lockPixels`) と iOS (C-ABI XCFramework + Swift Package) で 100% 同一の録画・圧縮・復元エンジンを共有。
-- **`MediaCodec` 競合ゼロ**: ホットパスは ARM64 NEON + 16×16 ダーティタイル差分 + ゼロアロケーション LZ4 のみ。ExoPlayer・カメラ・WebRTC と一切競合しません。
-- **クラッシュ・OOM・LMK 耐性**: 2 セグメント循環 `mmap` + CRC32 検証により、強制終了直前のフレームまで安全に復元。
-- **ネイティブ RAM 上での PII マスキング**: `Modifier.retraceMask()` / SwiftUI `.retraceMask()` / パスワード入力欄をディスク書き込み前にネイティブメモリ上で墨消し。
-- **超軽量な MP4 / Animated WebP 出力**: 30 秒のリプレイが **26.3 KB (Faststart H.264 MP4)** または **39.7 KB (ロスレス Animated WebP)**。
-
-## 実測ベンチマーク
-
-| 指標 | 実測値 |
-| :--- | :--- |
-| **Android エミュレータ ホットパス (BOOST 10 FPS)** | **0.88 ms** (最適化前 17.64 ms から **20 倍高速化**) |
-| **GPU 事前縮小ファーストパス (`360×800`, 0 alloc)** | **p50 0.74 ms / avg 0.78 ms** |
-| **リングバッファ使用量 (60 フレーム)** | **87.0 KB** (生 RGBA 593.3 MB 比 **6,982 倍圧縮**) |
-| **30 秒 Faststart H.264 MP4 (`avc1`, VFR)** | **26.3 KB · 146 ms** |
-| **30 秒 Animated WebP** | **39.7 KB · 21 ms** |
+| チーム規模 / 用途 | 受け取りルート | ストレージ必要？ | 導入 |
+| :--- | :--- | :---: | :--- |
+| **個人・小規模開発者** | **内蔵メール報告** (`Retrace.shareByEmail` / `RetraceDelivery.makeMailComposer`) — 26 KB MP4 と端末情報を自動添付 | **不要 (0 インフラ)** | **1 行** |
+| **CS / QA / ベータテスト** | **内蔵 OS 共有シート** (`Retrace.share` / `presentShareSheet`) — Slack・Discord・AirDrop へ即共有 | **不要 (0 インフラ)** | **1 行** |
+| **スタートアップ / 運用チーム** | **Slack / Discord Webhook** — `#crash-alerts` チャンネルで無料インライン再生 | **不要 (チャンネル保存)** | 5 行 POST |
+| **エンタープライズ** | **Jira / Linear / Zendesk / Sentry / S3** へ添付 | 既存ツール | `File` / `URL` |
 
 ## クイックスタート
 
-### Android (Kotlin / Compose)
+### Android (API 21+ · Kotlin / Compose)
 ```kotlin
 Retrace.install(this, RetraceConfig(idleFps = 2, activeFps = 10))
 OutlinedTextField(value = card, onValueChange = { card = it }, modifier = Modifier.retraceMask())
-if (Retrace.hasPendingCrashReplay(context)) {
-    val replay = Retrace.exportReplay(context, format = ExportFormat.MP4)
-    Retrace.acknowledgeCrashReplay(context)
-}
+
+// サーバー不要で 26 KB MP4 + 端末情報をメール送信
+val replay = Retrace.exportMp4(context)
+Retrace.shareByEmail(context, recipients = listOf("bugs@yourapp.com"), replay = replay)
 ```
 
-### iOS (Swift / SwiftUI)
+### iOS (iOS 13+ · Swift / SwiftUI)
 ```swift
-try Retrace.install(config: RetraceConfig(idleFps = 2, activeFps = 10))
+try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10))
 TextField("Card Number", text: $card).retraceMask()
-if Retrace.hasPendingCrashReplay() {
-    let replay = try await Retrace.exportReplay(format: .mp4)
-    Retrace.acknowledgeCrashReplay()
+
+let replay = try await Retrace.exportMp4()
+if let mail = RetraceDelivery.makeMailComposer(to: ["bugs@yourapp.com"], replay: replay) {
+    vc.present(mail, animated: true)
+} else {
+    RetraceDelivery.presentShareSheet(from: vc, replay: replay)
 }
 ```
 
-## ライセンス
+## セキュリティ & ライセンス
 
+ゼロネットワーク設計・Android 権限 0・iOS `PrivacyInfo.xcprivacy`・SLSA Build Provenance の詳細は [SECURITY.md](../../SECURITY.md) をご覧ください。
 [MIT](../../LICENSE) / Apache-2.0 デュアルライセンス（OpenH264 は BSD-2-Clause）。

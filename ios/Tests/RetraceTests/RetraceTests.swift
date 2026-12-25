@@ -124,6 +124,14 @@ final class RetraceTests: XCTestCase {
         XCTAssertTrue(mp4Data.range(of: Data("moov".utf8)) != nil)
         XCTAssertTrue(mp4Data.range(of: Data("mdat".utf8)) != nil)
 
+        // Verify zero-backend diagnostic report helper & MIME mapping
+        XCTAssertEqual(RetraceDelivery.mimeType(for: .mp4), "video/mp4")
+        XCTAssertEqual(RetraceDelivery.mimeType(for: .webp), "image/webp")
+        let reportBody = RetraceDelivery.buildDiagnosticBody(for: mp4, note: "Checkout button froze")
+        XCTAssertTrue(reportBody.contains("Checkout button froze"))
+        XCTAssertTrue(reportBody.contains("replay.mp4"))
+        XCTAssertTrue(reportBody.contains("360x640"))
+
         engine.close()
     }
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly scoped to Retrace exported replays only; never exposes arbitrary app cache files. -->
+    <cache-path
+        name="retrace_exports"
+        path="retrace_exports/" />
+</paths>
