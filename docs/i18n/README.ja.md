@@ -43,6 +43,14 @@
 | **スタートアップ / 運用チーム** | **Slack / Discord Webhook** — `#crash-alerts` チャンネルで無料インライン再生 | **不要 (チャンネル保存)** | 5 行 POST |
 | **エンタープライズ** | **Jira / Linear / Zendesk / Sentry / S3** へ添付 | 既存ツール | `File` / `URL` |
 
+## インストール
+
+- **iOS (Swift Package Manager)**:
+  ```swift
+  .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0")
+  ```
+- **Android (Release AAR)**: [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) から `retrace-android-v0.1.0.aar` を取得して `implementation(files("libs/retrace-android-v0.1.0.aar"))` で追加。
+
 ## クイックスタート
 
 ### Android (API 21+ · Kotlin / Compose)

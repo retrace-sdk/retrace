@@ -63,6 +63,28 @@ S3 버킷이나 전용 리플레이 백엔드가 없는 1인·영세 개발자�
 | **핫패스 처리 시간 (360×800)** | **0.88 ms** (프레임당 0 alloc) | 5~20 ms | 발열·스로틀링 |
 | **30초 파일 크기** | **26.3 KB (MP4) / 39.7 KB (WebP)** | 200 KB~2 MB | 1~5 MB |
 
+## 설치하기
+
+### iOS — Swift Package Manager (1줄 설치)
+
+Xcode(**File → Add Package Dependencies…**) 또는 `Package.swift`에 `https://github.com/retrace-sdk/retrace-ios`를 추가하세요:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0"),
+]
+```
+
+### Android — 공식 릴리스 AAR (API 21+, 16 KB ELF 정렬)
+
+**[GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)**에서 `retrace-android-v0.1.0.aar`를 내려받아(`gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`로 SLSA 서명 검증 가능) 앱 모듈에 추가하세요:
+
+```kotlin
+dependencies {
+    implementation(files("libs/retrace-android-v0.1.0.aar"))
+}
+```
+
 ## 빠른 시작
 
 ### Android (API 21+ · Kotlin / Jetpack Compose)

@@ -43,6 +43,14 @@
 | **创业 / 研发团队** | **Slack / Discord Webhook** — 崩溃重启后自动推送到 `#crash-alerts` 频道内直接播放 | **不需要 (频道托管)** | 宿主 5 行 POST |
 | **企业现有体系** | 附加到 **Jira / Linear / Zendesk / Sentry / S3** | 复用现有工具 | 传入 `File` / `URL` |
 
+## 安装
+
+- **iOS (Swift Package Manager)**：
+  ```swift
+  .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0")
+  ```
+- **Android (Release AAR)**：从 [GitHub Releases (v0.1.0)](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0) 下载 `retrace-android-v0.1.0.aar`，并在 `build.gradle.kts` 中引入 `implementation(files("libs/retrace-android-v0.1.0.aar"))`。
+
 ## 快速上手
 
 ### Android (API 21+ · Kotlin / Jetpack Compose)

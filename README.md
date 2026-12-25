@@ -83,6 +83,32 @@ flowchart LR
 
 ---
 
+## Installation
+
+### iOS — Swift Package Manager (1 Line)
+
+Add `https://github.com/retrace-sdk/retrace-ios` in Xcode (**File → Add Package Dependencies…**) or `Package.swift`:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/retrace-sdk/retrace-ios.git", from: "0.1.0"),
+]
+```
+
+### Android — Release AAR (API 21+, 16 KB ELF, Zero `libc++_shared.so`)
+
+Download `retrace-android-v0.1.0.aar` from **[GitHub Releases](https://github.com/retrace-sdk/retrace/releases/tag/v0.1.0)** (optionally verify its SLSA Build Provenance via `gh attestation verify retrace-android-v0.1.0.aar --owner retrace-sdk`) and add to your module `build.gradle.kts`:
+
+```kotlin
+dependencies {
+    implementation(files("libs/retrace-android-v0.1.0.aar"))
+}
+```
+
+*(Maven Central publication `io.retrace:retrace-android` is planned next.)*
+
+---
+
 ## Quick Start
 
 ### Android (API 21+ · Kotlin / Jetpack Compose)
