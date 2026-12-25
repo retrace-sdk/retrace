@@ -1,0 +1,12 @@
+[package]
+name = "retrace-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C-ABI FFI bindings to retrace-core for iOS XCFramework / Swift Package and native consumers"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+retrace-core = { path = "../retrace-core" }
