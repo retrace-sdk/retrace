@@ -33,7 +33,7 @@ jobs:
           mkdir -p dist
           cp android/retrace/build/outputs/aar/retrace-release.aar "dist/retrace-android-${GITHUB_REF_NAME}.aar"
           cp android/sample/build/outputs/apk/debug/sample-debug.apk "dist/retrace-sample-${GITHUB_REF_NAME}.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-artifacts
           path: dist/*
@@ -53,7 +53,7 @@ jobs:
           mkdir -p dist
           (cd ios/Frameworks && zip -r "../../dist/RetraceFFI-${GITHUB_REF_NAME}.xcframework.zip" RetraceFFI.xcframework)
           shasum -a 256 "dist/RetraceFFI-${GITHUB_REF_NAME}.xcframework.zip" > "dist/RetraceFFI-${GITHUB_REF_NAME}.xcframework.zip.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-artifacts
           path: dist/*
