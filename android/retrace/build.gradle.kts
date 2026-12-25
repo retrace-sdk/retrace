@@ -33,7 +33,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
     // Optional Compose integration for Modifier.retraceMask()
-    compileOnly(platform("androidx.compose:compose-bom:2025.04.00"))
+    compileOnly(platform("androidx.compose:compose-bom:2026.12.00"))
     compileOnly("androidx.compose.ui:ui")
     compileOnly("androidx.compose.runtime:runtime")
 }
