@@ -28,6 +28,18 @@ jobs:
       - run: ./scripts/build-android-libs.sh
       - working-directory: android
         run: ./gradlew :retrace:assembleRelease :sample:assembleDebug
+      - name: Publish to Maven Central (when secrets are configured)
+        if: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.SIGNING_KEY != '' }}
+        working-directory: android
+        env:
+          RETRACE_VERSION: ${{ github.ref_name }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          CLEAN_VER="${RETRACE_VERSION#v}"
+          ./gradlew :retrace:publishToMavenCentral -PretraceVersion="$CLEAN_VER" --no-configuration-cache
       - name: Stage Android release artifacts
         run: |
           mkdir -p dist
