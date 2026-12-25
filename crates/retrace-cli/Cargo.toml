@@ -1,0 +1,9 @@
+[package]
+name = "retrace-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI inspector and WebP exporter for Retrace mmap flight recorder dumps"
+
+[dependencies]
+retrace-core = { path = "../retrace-core" }

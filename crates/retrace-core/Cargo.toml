@@ -1,0 +1,17 @@
+[package]
+name = "retrace-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-copy, crash-resilient Rust flight recorder engine for Android Session Replay"
+
+[dependencies]
+crc32fast = "1.4"
+fast_image_resize = "5.1"
+image-webp = "0.2"
+lz4_flex = { version = "0.11", default-features = false }
+memmap2 = "0.9"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3.14"

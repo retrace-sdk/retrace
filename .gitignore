@@ -1,0 +1,18 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/*/build/
+android/retrace/src/main/jniLibs/
+*.apk
+*.aab
+*.aar
+
+# Generated demos / OS files
+demo_bench.webp
+.DS_Store
+.idea/
