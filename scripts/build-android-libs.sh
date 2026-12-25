@@ -16,7 +16,7 @@ echo "Building libretrace_jni.so with NDK: $ANDROID_NDK_HOME"
 cd "$ROOT_DIR"
 export CXXSTDLIB=c++_static
 cargo ndk \
-  -p 21 \
+  -P 21 \
   -t arm64-v8a \
   -t armeabi-v7a \
   -t x86_64 \
