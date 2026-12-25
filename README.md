@@ -1,87 +1,185 @@
-# Retrace
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+    <img alt="Retrace — Mobile Flight Recorder" src="assets/logo-light.svg" width="360">
+  </picture>
 
-**Zero-infrastructure, Rust-powered Android Flight Recorder (Session Replay).**
+  <p><strong>Zero-infrastructure Flight Recorder for Android &amp; iOS.</strong><br/>
+  Record the last 30–60 seconds before any crash, ANR, or bug report into a single <strong>26 KB H.264 MP4</strong> or <strong>39 KB Animated WebP</strong> — powered by one shared Rust core.</p>
 
-Retrace continuously records the last 30–60 seconds of your Android app's UI into a crash-resilient, rotating `mmap` ring buffer — with **zero `MediaCodec` conflicts**, **zero JVM heap churn**, and **in-memory PII redaction** — and exports a standalone playable **Animated WebP** whenever a crash, ANR, or user bug report happens.
+  <p>
+    <a href="README.md"><strong>English</strong></a> ·
+    <a href="docs/i18n/README.ko.md">한국어</a> ·
+    <a href="docs/i18n/README.ja.md">日本語</a> ·
+    <a href="docs/i18n/README.zh-CN.md">简体中文</a>
+  </p>
 
-> Drop the exported `.webp` straight into Slack, Jira, Datadog, Firebase, or S3. No dedicated replay backend required.
+  <p>
+    <img alt="Rust Core" src="https://img.shields.io/badge/Rust-retrace--core-orange?style=flat-square&logo=rust">
+    <img alt="Android" src="https://img.shields.io/badge/Android-API%2024%2B%20(16KB%20ELF)-3DDC84?style=flat-square&logo=android&logoColor=white">
+    <img alt="iOS" src="https://img.shields.io/badge/iOS-15%2B%20SwiftPM%20XCFramework-000000?style=flat-square&logo=apple">
+    <img alt="License" src="https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue?style=flat-square">
+  </p>
+</div>
 
-## Highlights
+---
 
-- **True Zero-Copy JNI**: Reads pixel memory straight from a reused `PixelCopy` `Bitmap` via NDK `AndroidBitmap_lockPixels` (no per-frame `Bitmap` allocation or `ByteBuffer` copy).
-- **Zero `MediaCodec` Conflicts**: Hot path uses Rust SIMD (`fast_image_resize` ARM NEON / SSE4.1) + 16×16 dirty-tile diffing + `lz4` — never competes with ExoPlayer, camera, or WebRTC hardware encoders.
-- **Crash-Resilient `mmap` Ring Buffer**: Two rotating `mmap` segments with CRC32-verified records survive Java crashes, OOM, `SIGSEGV`, and Android LMK kills.
-- **Native PII Redaction**: Masks `Modifier.retraceMask()`, `View.setRetraceMasked(true)`, and password/email `EditText` fields inside native memory *before* pixels ever hit disk.
-- **Touch Ripple Overlay**: Records normalized touch coordinates and renders translucent touch indicators during export.
-- **Pure-Rust Animated WebP Export**: Encodes dirty sub-rectangles into crisp lossless `VP8L` `ANMF` frames that play natively in browsers, Slack, Jira, and Android.
+> **Drop the exported `.mp4` or `.webp` straight into Slack, Jira, Linear, Datadog, Firebase, or S3.**
+> No replay backend. No per-session SaaS bill. No `MediaCodec` crashes.
 
-## Measured Benchmarks (`retrace-cli bench`)
+## Live Demo (Recorded by Retrace Itself)
 
-60 frames with PII redaction, 16×16 dirty-tile diff, zero-allocation LZ4, touch events, and `mmap` ring buffer:
+<div align="center">
+  <img src="assets/demo.webp" alt="Retrace live Android session replay showing in-RAM PII card masking, 10 FPS touch boost, and tap ripples" width="280" />
+  <br/>
+  <sub><em>Unedited on-device export from Android (:sample) — credit card field redacted in native RAM via <code>Modifier.retraceMask()</code> · <a href="assets/demo.mp4">Download 188 KB H.264 MP4</a></em></sub>
+</div>
+
+## Why Retrace?
+
+Stack traces tell you *where* an app crashed — never *what the user tapped* 10 seconds earlier. Traditional mobile session replay SDKs either lock you into expensive proprietary backends or run hardware `MediaCodec` encoders that break ExoPlayer, Camera, and WebRTC and leave corrupted videos when OOM/SIGKILL hits.
+
+| Capability | **Retrace** | Commercial Replay SaaS | Hardware `MediaCodec` Recorders |
+| :--- | :---: | :---: | :---: |
+| **Replay Backend Required** | **Zero (Standalone SDK)** | Required ($$$ per session) | Custom pipeline |
+| **Output Format** | **Faststart H.264 MP4 & Animated WebP** | Proprietary player / DOM JSON | Raw MP4 |
+| **Hardware Encoder Conflicts** | **0** (Pure Rust SIMD + LZ4 hot path) | Medium | High (ExoPlayer / Camera / WebRTC) |
+| **Crash / OOM / LMK Survival** | **2-segment rotating `mmap` + CRC32** | Often drops final seconds | Corrupts unfinalized `moov` atom |
+| **PII Privacy Masking** | **In-RAM redaction before disk** | Client/Server post-process | Rarely built-in |
+| **Hot-Path Latency (360×800)** | **0.88 ms** (0 per-frame allocs) | 5–20 ms | Thermal throttling |
+| **30s File Size** | **26.3 KB (MP4) / 39.7 KB (WebP)** | 200 KB–2 MB | 1–5 MB |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Mobile["Android (Kotlin/Compose) & iOS (Swift/SwiftUI)"]
+        A["Pre-scaled Capture<br/>PixelCopy / CGContext"]
+        T["Touch & PII Masks<br/>retraceMask() + Auto Password"]
+    end
+
+    subgraph Core["Shared Rust Engine (retrace-core)"]
+        B["ARM64 NEON<br/>RGBA/BGRA → RGB24"]
+        C["In-RAM PII Redaction<br/>Solid / Pixelate"]
+        D["16×16 Dirty-Tile Diff<br/>+ Zero-Alloc LZ4"]
+        E["2-Segment Rotating mmap<br/>+ CRC32 Tail Healing"]
+    end
+
+    subgraph Export["Cold-Path Export (Zero MediaCodec)"]
+        F["Faststart H.264 MP4<br/>(OpenH264 + VFR ISO BMFF)"]
+        G["Lossless Animated WebP<br/>(VP8X + ANIM + ANMF + VP8L)"]
+    end
+
+    A --> B
+    T --> C
+    B --> C --> D --> E
+    E -->|On Crash / Bug Report| F
+    E -->|On Crash / Bug Report| G
+```
+
+## Measured Benchmarks
 
 | Metric | Measured Result |
 | :--- | :--- |
-| **Android GPU `PixelCopy` Fast-Path (360×800, 0 allocs)** | **p50 0.74 ms / avg 0.78 ms / p95 1.21 ms** |
-| **Idle UI (`OnDrawListener` 0-GPU skip)** | **0 GPU readbacks · ~0.005 ms** (32 B heartbeat) |
-| **Full-Res CPU Downscale Fallback (`1080×2400 → 360×800`)** | **p50 5.11 ms / avg 5.30 ms** |
-| **Ring buffer footprint (60 frames)** | **87.0 KB** (vs 593.3 MB raw RGBA — **6,982× smaller**) |
-| **Cold-path 30s Animated WebP export time** | **21 ms** (45 frames) |
-| **Exported 30s Animated WebP file size** | **39.7 KB** |
-| **Native `.so` size (`arm64-v8a` / `armeabi-v7a`)** | **581 KB / 327 KB** (16 KB ELF page aligned) |
+| **Android Emulator Hot-Path (Pixel 5 API 32, BOOST 10 FPS)** | **0.88 ms** (down from 17.64 ms — **20× faster**) |
+| **GPU Pre-Scaled Fast-Path (`360×800`, 0 allocs)** | **p50 0.74 ms / avg 0.78 ms** |
+| **Idle Screen (`OnDrawListener` 0-GPU Skip)** | **0 GPU readbacks · ~0.005 ms** (32 B heartbeat) |
+| **Ring Buffer Footprint (60 frames)** | **87.0 KB** (vs 593.3 MB raw RGBA — **6,982× smaller**) |
+| **Cold-Path 30s Faststart H.264 MP4 (`avc1`, VFR, `ffprobe` verified)** | **26.3 KB · 146 ms** |
+| **Cold-Path 30s Lossless Animated WebP** | **39.7 KB · 21 ms** |
+| **Self-Contained Android `arm64-v8a` `.so`** | **1.3 MB** (16 KB ELF aligned · zero `libc++_shared.so`) |
 
-## Repository Layout
+---
 
-```text
-retrace/
-├── crates/
-│   ├── retrace-core/      # Pure Rust SIMD downscale, PII mask, tile-diff, mmap ring buffer, WebP muxer
-│   ├── retrace-jni/       # Thin Android JNI + libjnigraphics (AndroidBitmap_lockPixels)
-│   └── retrace-cli/       # Desktop/CI inspector, exporter, and benchmark CLI
-├── scripts/
-│   └── build-android-libs.sh
-└── android/
-    ├── retrace/           # Android Library (:retrace)
-    └── sample/            # Jetpack Compose demo app (:sample)
-```
+## Quick Start
 
-## Quick Start (Android)
+### Android (Kotlin / Jetpack Compose)
 
 ```kotlin
 // 1. Application.onCreate()
 Retrace.install(
     application = this,
-    config = RetraceConfig(fps = 2, maxWidth = 360, maxHeight = 800)
+    config = RetraceConfig(idleFps = 2, activeFps = 10, maxWidth = 360, maxHeight = 800)
 )
 
-// 2. Redact sensitive Compose UI
+// 2. Redact sensitive Compose UI (passwords & emails in EditText are auto-masked)
 OutlinedTextField(
     value = cardNumber,
     onValueChange = { cardNumber = it },
     modifier = Modifier.retraceMask()
 )
 
-// 3. Export last 30s on bug report or after a crash restart
+// 3. Export last 30s as MP4 or Animated WebP on crash restart or bug report
 if (Retrace.hasPendingCrashReplay(context)) {
-    val replay = Retrace.exportReplay(context, maxDurationMs = 30_000L)
-    // Upload replay.file (.webp) to Slack / Jira / S3 / Datadog
+    val replay = Retrace.exportReplay(context, format = ExportFormat.MP4, maxDurationMs = 30_000L)
+    // Attach replay.file (.mp4 or .webp) to Slack / Jira / Datadog / S3
     Retrace.acknowledgeCrashReplay(context)
 }
+```
+
+### iOS (Swift / SwiftUI / UIKit)
+
+```swift
+import Retrace
+import SwiftUI
+
+// 1. App.init() or AppDelegate.didFinishLaunchingWithOptions
+try Retrace.install(config: RetraceConfig(idleFps: 2, activeFps: 10))
+
+// 2. Redact sensitive SwiftUI or UIKit views (secure text inputs are auto-masked)
+TextField("Card Number", text: $cardNumber)
+    .retraceMask()
+// UIKit: cardField.retraceMasked = true
+
+// 3. Export last 30s as faststart H.264 MP4 or Animated WebP
+if Retrace.hasPendingCrashReplay() {
+    let replay = try await Retrace.exportReplay(format: .mp4, maxDurationMs: 30_000)
+    // Attach replay.fileURL to Slack / Jira / Sentry / S3
+    Retrace.acknowledgeCrashReplay()
+}
+```
+
+---
+
+## Repository Layout
+
+```text
+retrace/
+├── crates/
+│   ├── retrace-core/      # Pure Rust SIMD, NEON RGBA/BGRA, PII mask, tile-diff, mmap ring, WebP & MP4 muxers
+│   ├── retrace-jni/       # Android JNI + NDK libjnigraphics (AndroidBitmap_lockPixels)
+│   ├── retrace-ffi/       # C-ABI FFI + headers/modulemap for iOS XCFramework & native consumers
+│   └── retrace-cli/       # Desktop/CI inspector, WebP/MP4 exporter, and benchmark CLI
+├── android/
+│   ├── retrace/           # Android Library (:retrace AAR)
+│   └── sample/            # Jetpack Compose demo app (:sample APK)
+├── ios/
+│   ├── Package.swift      # Swift Package Manager manifest (iOS 15+ / macOS 13+)
+│   ├── Sources/Retrace/   # SwiftUI + UIKit SDK, adaptive capturer, touch & mask collector
+│   └── Tests/RetraceTests/# End-to-end Swift → C-FFI → Rust tests
+├── scripts/
+│   ├── build-android-libs.sh
+│   └── build-ios-xcframework.sh
+└── docs/i18n/             # Korean, Japanese, and Simplified Chinese documentation
 ```
 
 ## Building from Source
 
 ```bash
-# 1. Run Rust unit tests & benchmark
+# 1. Run Rust tests & CLI benchmark (exports both WebP and MP4)
 cargo test --workspace
-cargo run --release -p retrace-cli -- bench --frames 60 --out demo_bench.webp
+cargo run --release -p retrace-cli -- bench --frames 60 --out demo_bench.webp --out-mp4 demo_bench.mp4
 
-# 2. Cross-compile libretrace_jni.so for Android (arm64-v8a, armeabi-v7a, x86_64)
+# 2. Build Android native libraries (arm64-v8a, armeabi-v7a, x86_64) & AAR/APK
 ./scripts/build-android-libs.sh
-
-# 3. Build Android library (.aar) and Compose sample app (.apk)
 cd android && ./gradlew :retrace:assembleRelease :sample:assembleDebug
+
+# 3. Build iOS/macOS XCFramework & run Swift Package tests
+./scripts/build-ios-xcframework.sh
+cd ios && swift test
 ```
 
 ## License
 
-MIT / Apache-2.0
+Dual-licensed under [MIT](LICENSE) or Apache-2.0. OpenH264 software H.264 encoder is licensed under BSD-2-Clause.

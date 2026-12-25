@@ -1,0 +1,32 @@
+name: Bug Report
+description: Report a bug in Retrace Core, Android SDK, iOS SDK, or CLI
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / Component
+      options:
+        - Android SDK (:retrace)
+        - iOS SDK (Swift Package / XCFramework)
+        - Rust Core (retrace-core)
+        - CLI (retrace-cli)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS/Device, Android API / iOS version, Retrace version, Compose/SwiftUI version"
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps / Logs
+      description: Minimal code snippet, stack trace, or `retrace-cli inspect` output.

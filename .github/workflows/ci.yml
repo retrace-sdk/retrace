@@ -5,22 +5,38 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   rust-test:
+    name: Rust Core, FFI & MP4 Validation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace
-      - run: cargo run --release -p retrace-cli -- bench --frames 30 --out /tmp/bench.webp
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg for MP4 verification
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace
+      - name: Verify WebP-only feature gate (--no-default-features)
+        run: cargo check --locked -p retrace-core --no-default-features
+      - name: Run CLI benchmark and validate MP4 via ffprobe/ffmpeg
+        run: |
+          cargo run --release -p retrace-cli -- bench --frames 30 --out /tmp/bench.webp --out-mp4 /tmp/bench.mp4
+          ffprobe -v error -show_format -show_streams /tmp/bench.mp4
+          ffmpeg -v error -i /tmp/bench.mp4 -f null -
 
   android-build:
+    name: Android NDK (16KB ELF) & AAR/APK Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -29,6 +45,43 @@ jobs:
         run: cargo install cargo-ndk --locked
       - name: Build Android native libraries
         run: ./scripts/build-android-libs.sh
-      - name: Build Android library & sample APK
+      - name: Verify zero libc++_shared.so & 16KB ELF alignment
+        run: |
+          NDK_LLVM="$(ls -d "${ANDROID_HOME}/ndk/"*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readobj | sort -V | tail -n 1)"
+          NEEDED="$("$NDK_LLVM" --needed-libs android/retrace/src/main/jniLibs/arm64-v8a/libretrace_jni.so)"
+          echo "$NEEDED"
+          if echo "$NEEDED" | grep -q "libc++_shared.so"; then
+            echo "ERROR: unexpected libc++_shared.so dependency"
+            exit 1
+          fi
+          "$NDK_LLVM" --program-headers android/retrace/src/main/jniLibs/arm64-v8a/libretrace_jni.so | grep -q "Alignment: 16384"
+      - name: Build Android library (.aar) & sample APK
         working-directory: android
         run: ./gradlew :retrace:assembleRelease :sample:assembleDebug
+
+  ios-build:
+    name: iOS XCFramework & Swift 6 Strict Concurrency
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build RetraceFFI.xcframework
+        run: ./scripts/build-ios-xcframework.sh
+      - name: Run Swift Package unit tests
+        working-directory: ios
+        run: swift test
+      - name: Verify Swift 6 strict concurrency on iOS Device & Simulator SDKs
+        run: |
+          IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          swiftc -typecheck -strict-concurrency=complete -parse-as-library -module-name Retrace \
+            -sdk "$IOS_SDK" -target arm64-apple-ios15.0 \
+            -I ios/Frameworks/RetraceFFI.xcframework/ios-arm64/Headers \
+            ios/Sources/Retrace/*.swift
+          swiftc -typecheck -strict-concurrency=complete -parse-as-library -module-name Retrace \
+            -sdk "$SIM_SDK" -target arm64-apple-ios15.0-simulator \
+            -I ios/Frameworks/RetraceFFI.xcframework/ios-arm64_x86_64-simulator/Headers \
+            ios/Sources/Retrace/*.swift
