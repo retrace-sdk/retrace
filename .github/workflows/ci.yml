@@ -13,7 +13,7 @@ jobs:
     name: Rust Core, Security Tests, Clippy & MP4 Validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -36,7 +36,7 @@ jobs:
     name: Supply-Chain & Zero-Permission Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: RustSec CVE vulnerability audit
         uses: rustsec/audit-check@v2
         with:
@@ -55,7 +55,7 @@ jobs:
     name: Android NDK (16KB ELF) & AAR/APK Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -86,7 +86,7 @@ jobs:
     name: iOS XCFramework & Swift 6 Strict Concurrency
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-darwin
