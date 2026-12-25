@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-aar:
+    name: Build Release AAR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: cargo install cargo-ndk --locked
+      - run: ./scripts/build-android-libs.sh
+      - working-directory: android
+        run: ./gradlew :retrace:assembleRelease :sample:assembleDebug
+      - name: Stage Android release artifacts
+        run: |
+          mkdir -p dist
+          cp android/retrace/build/outputs/aar/retrace-release.aar "dist/retrace-android-${GITHUB_REF_NAME}.aar"
+          cp android/sample/build/outputs/apk/debug/sample-debug.apk "dist/retrace-sample-${GITHUB_REF_NAME}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: dist/*
+
+  build-ios-xcframework:
+    name: Build Release XCFramework
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/build-ios-xcframework.sh
+      - name: Archive XCFramework & compute SwiftPM checksum
+        run: |
+          mkdir -p dist
+          (cd ios/Frameworks && zip -r "../../dist/RetraceFFI-${GITHUB_REF_NAME}.xcframework.zip" RetraceFFI.xcframework)
+          shasum -a 256 "dist/RetraceFFI-${GITHUB_REF_NAME}.xcframework.zip" > "dist/RetraceFFI-${GITHUB_REF_NAME}.xcframework.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          path: dist/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android-aar, build-ios-xcframework]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*
