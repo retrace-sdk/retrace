@@ -30,7 +30,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // Optional Compose integration for Modifier.retraceMask()
     compileOnly(platform("androidx.compose:compose-bom:2025.04.00"))
